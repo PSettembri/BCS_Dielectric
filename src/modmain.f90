@@ -15,12 +15,10 @@ real(8) avec(3,3),bvec(3,3)
 real(8) omega,omegabz
 
 !------------------------- ELK ground state
-! Fermi energy (EFERMI.OUT), gap estimate (GAP.OUT, Part 2)
-real(8) elkfermi,elkgap
+! Fermi energy (EFERMI.OUT)
+real(8) elkfermi
 ! scissor shift used by ELK (VARIABLES.OUT)
 real(8) scissor
-! Fermi-Dirac smearing for Part 2 occupations (input.in)
-real(8) smear
 ! eigenvalues and occupancies of the window states, non-reduced k index:
 ! elkeig(ist,ik), ist = 1..nstates (ELK state ist+nstminrf-1), ik = 1..nkptnr
 real(8), allocatable :: elkeig(:,:),elkocc(:,:)
@@ -40,8 +38,6 @@ integer, allocatable :: ivk(:,:),ivq(:,:)
 ! grid coordinates -> reduced / non-reduced index
 integer, allocatable :: ivkik(:,:,:),ivkiknr(:,:,:)
 integer, allocatable :: ivqiq(:,:,:),ivqiqnr(:,:,:)
-! symmetry taking the irreducible q to the full-grid q (Part 2)
-integer, allocatable :: mapqirrtoq(:)
 ! any vector with length less than epslat is considered zero
 real(8) epslat
 
@@ -63,10 +59,19 @@ real(8), allocatable :: w(:),wplt(:)
 ! broadening (ELK swidth unless overridden in input.in)
 real(8) eta
 
-!------------------------- Part 2 temperature
-real(8) T,beta
-real(8), parameter :: kb=6.3337008d-6   ! Ry/K (see doc issue P2-13)
-real(8), parameter :: small=5d-15,small2=1d-12,big=60d0
+!------------------------- Part 2: random k-points (input.in)
+! file with the random points: header '# N ...', then one line per point
+!   k(1:3) (lattice coordinates)  energy  weight  band
+character(256) rand_file
+! energy unit of rand_file: 'ha' or 'ry'; reference: 'ef' (relative to the
+! Fermi energy) or 'abs' (same zero as ELK)
+character(8) rand_eunit,rand_eref
+! ELK state index = band of rand_file + rand_band_offset
+integer rand_band_offset
+! broadening of the random part (Ha; default: eta)
+real(8) eta_rand
+! memory for the pair weights Z of a block of q-points (GB)
+real(8) rand_mem
 
 !------------------------- crystal symmetries (lattice coordinates)
 integer nsymcrys

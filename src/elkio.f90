@@ -9,16 +9,17 @@
 !   VZZ/VZZ_<G>_<G'>.OUT                               (read_vzz)
 !   eps files, blocks '# iq ...' + rows 'w re im [loss]' (read_epsfile,
 !                                                       write_epsfile)
-!   GAP.OUT         band gap, Part 2                   (read_gap)
 !----------------------------------------------------------------------
 module m_elkio
 use modmain
 use m_utils
 implicit none
 private
-public :: read_elk_variables, read_fermi, read_gap, read_eigenvalues
+public :: read_elk_variables, read_fermi, read_eigenvalues
 public :: read_vzz, read_epsfile, write_epsfile, get_vzzq, get_epsext_q
 
+! Fermi energy of VARIABLES.OUT (huge if absent)
+real(8) :: efermi_vars=huge(1.d0)
 ! VARIABLES.OUT kept in memory
 character(len=200), allocatable :: vl(:)
 integer :: nvl=0
@@ -224,6 +225,8 @@ if (vars_has('nspinor')) occmax=2.d0/dble(var_int('nspinor'))
 ! scissor used by ELK (applied to eigenvalues above E_F, as in ELK getevalsv)
 scissor=0.d0
 if (vars_has('scissor')) scissor=var_real('scissor')
+! Fermi energy with 14 digits (EFERMI.OUT has 10)
+if (vars_has('efermi')) efermi_vars=var_real('efermi')
 deallocate(vl)
 nvl=0
 end subroutine
@@ -235,21 +238,12 @@ open(newunit=u,file='EFERMI.OUT',status='old',action='read',iostat=ios)
 if (ios /= 0) call errstop('read_fermi','cannot open EFERMI.OUT')
 read(u,*) elkfermi
 close(u)
-end subroutine
-
-! GAP.OUT: last number in the file (Part 2)
-subroutine read_gap
-integer u,ios
-real(8) g
-open(newunit=u,file='GAP.OUT',status='old',action='read',iostat=ios)
-if (ios /= 0) call errstop('read_gap','cannot open GAP.OUT')
-do
-  read(u,*,iostat=ios) g
-  if (ios /= 0) exit
-  elkgap=g
-end do
-close(u)
-if (scissor /= 0.d0) elkgap=elkgap+scissor
+! the VARIABLES.OUT value is more precise; it must be the same Fermi energy
+if (efermi_vars /= huge(1.d0)) then
+  if (abs(efermi_vars-elkfermi) > 1.d-8) call errstop('read_fermi', &
+   'efermi of VARIABLES.OUT and EFERMI.OUT differ (files from different runs?)')
+  elkfermi=efermi_vars
+end if
 end subroutine
 
 !======================================================================

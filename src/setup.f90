@@ -3,7 +3,6 @@
 !----------------------------------------------------------------------
 module m_setup
 use modmain
-use modrand
 use m_utils
 use m_elkio
 implicit none
@@ -28,7 +27,6 @@ ntasks=0
 epslat=1.d-6
 kisto=0.d0
 dbin=0.5d0
-smear=0.d0
 combination=.false.
 invers=.false.
 q0mode=1
@@ -40,19 +38,12 @@ drude_swidth=-1.d0
 drude_stype=-1
 drude_degtol=1.d-6
 ! defaults of Part 2
-inp%nr(:)=120
-inp%irand=0
-inp%autokp=.true.
-inp%ef_window=0.d0
-inp%fermi_velocity=.true.
-el%nob=0
-el%n1=0
-el%nktot=10000
-el%fe_shift=0.d0
-samp%Pmin=0.01d0
-samp%width=0.002d0
-samp%skin=0.02d0
-qgr%nfinq(:)=30
+rand_file='kp_random.dat'
+rand_eunit='ha'
+rand_eref='ef'
+rand_band_offset=0
+eta_rand=-1.d0
+rand_mem=16.d0
 
 open(newunit=u,file='input.in',status='old',action='read',iostat=ios)
 if (ios /= 0) call errstop('read_input','cannot open input.in')
@@ -80,8 +71,6 @@ do
     read(u,*,err=20) eta_in
   case('scissor')
     read(u,*,err=20) scissor_in
-  case('smear')
-    read(u,*,err=20) smear
   case('epslat')
     read(u,*,err=20) epslat
   case('kisto')
@@ -107,40 +96,18 @@ do
   case('drude_degtol')
     read(u,*,err=20) drude_degtol
   ! Part 2
-  case('nob')
-    read(u,*,err=20) el%nob
-    allocate(el%nkib(el%nob))
-  case('n1')
-    read(u,*,err=20) el%n1
-  case('nktot')
-    read(u,*,err=20) el%nktot
-  case('nkib')
-    if (allocated(el%nkib).and.(.not.inp%autokp)) then
-      read(u,*,err=20) el%nkib(:)
-    else
-      read(u,*,err=20)
-      call warning('read_input','nkib ignored: give nob and autokp=.false. before it')
-    end if
-  case('fe_shift')
-    read(u,*,err=20) el%fe_shift
-  case('pmin')
-    read(u,*,err=20) samp%Pmin
-  case('width')
-    read(u,*,err=20) samp%width
-  case('skin')
-    read(u,*,err=20) samp%skin
-  case('nr')
-    read(u,*,err=20) inp%nr(:)
-  case('irand')
-    read(u,*,err=20) inp%irand
-  case('autokp')
-    read(u,*,err=20) inp%autokp
-  case('ef_window')
-    read(u,*,err=20) inp%ef_window
-  case('fermi_velocity')
-    read(u,*,err=20) inp%fermi_velocity
-  case('nfinq')
-    read(u,*,err=20) qgr%nfinq(:)
+  case('rand_file')
+    read(u,*,err=20) rand_file
+  case('rand_eunit')
+    read(u,*,err=20) rand_eunit
+  case('rand_eref')
+    read(u,*,err=20) rand_eref
+  case('rand_band_offset')
+    read(u,*,err=20) rand_band_offset
+  case('eta_rand')
+    read(u,*,err=20) eta_rand
+  case('rand_mem')
+    read(u,*,err=20) rand_mem
   case('')
   case default
     call warning('read_input','unknown keyword "'//trim(block)//'" ignored')
@@ -184,6 +151,14 @@ if (drude.and.(q0mode /= 1)) call errstop('init','drude requires q0mode = 1')
 if (drude_gamma < 0.d0) drude_gamma=eta
 if (drude_swidth <= 0.d0) drude_swidth=elk_swidth
 if (drude_stype < 0) drude_stype=elk_stype
+! Part 2
+if (eta_rand <= 0.d0) eta_rand=eta
+rand_eunit=lower(rand_eunit)
+rand_eref=lower(rand_eref)
+if ((trim(rand_eunit) /= 'ha').and.(trim(rand_eunit) /= 'ry')) call errstop('init', &
+ 'rand_eunit must be ha or ry')
+if ((trim(rand_eref) /= 'ef').and.(trim(rand_eref) /= 'abs')) call errstop('init', &
+ 'rand_eref must be ef or abs')
 if ((scissor_in /= 0.d0).and.(abs(scissor_in-scissor) > 1.d-12)) then
   call warning('init','scissor in input.in ignored: the scissor of the ELK run '// &
    '(VARIABLES.OUT) is used, consistently with the VZZ matrix elements')
@@ -191,30 +166,11 @@ end if
 end subroutine
 
 !----------------------------------------------------------------------
-! mapqirrtoq (symmetry S with S^T q_irr = q mod G, used in Part 2) and
 ! rotg (index of S^T G)
 !----------------------------------------------------------------------
 subroutine init_maps
-integer iq,jq,isym,ig,jg
+integer isym,ig,jg
 integer rg(3)
-real(8) d(3)
-character(128) msg
-allocate(mapqirrtoq(nqptnr))
-mapqirrtoq(:)=0
-do iq=1,nqptnr
-  jq=ivqiq(ivq(1,iq),ivq(2,iq),ivq(3,iq))
-  do isym=1,nsymcrys
-    d(:)=matmul(vql(:,jq),symlatspa(:,:,isym))-vql(:,iq)
-    if (sum(abs(d(:)-anint(d(:)))) < epslat) then
-      mapqirrtoq(iq)=isym
-      exit
-    end if
-  end do
-  if (mapqirrtoq(iq) == 0) then
-    write(msg,'("no symmetry maps irreducible q ",I0," to q ",I0)') jq,iq
-    call errstop('init_maps',trim(msg))
-  end if
-end do
 allocate(rotg(nsymcrys,ngrf))
 rotg(:,:)=0
 do ig=1,ngrf
@@ -266,5 +222,17 @@ write(*,'("  frequencies: nw =",I5,", w =",F10.6," ..",F10.6," Ha, eta =",G12.5,
  nw,w(1),w(nw),eta
 write(*,'("  E_F =",F14.10," Ha, scissor =",G12.5," Ha")') elkfermi,scissor
 end subroutine
+
+! lower case copy of a string
+function lower(str) result(r)
+character(*), intent(in) :: str
+character(len(str)) r
+integer i,c
+r=str
+do i=1,len(str)
+  c=iachar(str(i:i))
+  if ((c >= 65).and.(c <= 90)) r(i:i)=achar(c+32)
+end do
+end function
 
 end module

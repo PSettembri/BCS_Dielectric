@@ -27,6 +27,7 @@ implicit none
 private
 public :: task_eps00_gamma, task_eps00_q, task_eps_gg, task_eps_gg_file
 public :: task_eps_gg1, task_eps_gg1_file, task_combine
+public :: epsint_alloc, epsint_q, epsint_q0, epsint_done, col2ijk
 
 ! eps_int(ngrf,ngrf,nw,nqpt) and where it came from
 complex(8), allocatable :: epsint(:,:,:,:)
@@ -35,58 +36,52 @@ logical :: have_epsint=.false.
 contains
 
 !======================================================================
+! Part 1: eps_int on the ELK grid
+!======================================================================
 subroutine compute_epsint
-integer iq,iw,ig,ng2,ncol,np
-complex(8), allocatable :: b(:,:,:,:,:),zc(:,:)
+integer iq,iq0,ncol
+complex(8), allocatable :: z(:,:),z0(:,:)
+logical, allocatable :: act(:),act0(:)
 if (have_epsint) return
 if ((.not.vzz_bin).and.(.not.allocated(vzzkq))) call errstop('compute_epsint', &
  'VZZ matrix elements not read: add task 1 before this task')
-ng2=ngrf*ngrf
 ncol=nstates*nstates*nkptnr
-allocate(epsint(ngrf,ngrf,nw,nqpt))
-! one q-point at a time: VZZ of this q only (ngrf^2 x nstates^2 x nkptnr)
-allocate(b(ngrf,ngrf,nstates,nstates,nkptnr),zc(ncol,nw))
-epsint(:,:,:,:)=0.d0
+call epsint_alloc()
+iq0=iq_gamma()
+if ((q0mode == 1).and.(iq0 == 0)) call errstop('compute_epsint','q = 0 not in the q-point set')
+allocate(z(nw,ncol),act(ncol))
 do iq=1,nqpt
-  call get_vzzq(iq,b)
-! pack the contributing (i,j,k) columns and their frequency factors
-  call pack_pairs(iq,b,ng2,ncol,zc,np)
-! eps(G G', w) = - sum_p B(G G', p) Z(p, w): one matrix product per q-point (BLAS 3,
-! threaded if BCSDiel is linked to a threaded BLAS)
-  if (np > 0) call zgemm('N','N',ng2,nw,np,(-1.d0,0.d0),b,ng2,zc,ncol,(0.d0,0.d0), &
-   epsint(1,1,1,iq),ng2)
-  do iw=1,nw
-    do ig=1,ngrf
-      epsint(ig,ig,iw,iq)=epsint(ig,ig,iw,iq)+1.d0
-    end do
-  end do
+  call grid_weights(iq,z,act)
+! q = 0: the same weights divided by e_ij, for the head and wings (q0mode 1)
+  if ((iq == iq0).and.(q0mode == 1)) then
+    allocate(z0(nw,ncol),act0(ncol))
+    call grid_weights(iq,z0,act0,.true.)
+  end if
+  call epsint_q(iq,z,act)
 end do
-deallocate(b,zc)
-! q = 0: 3 x 3 head and Cartesian wings projected on q0dir, Drude term
+deallocate(z,act)
 if (q0mode == 1) then
-  iq=iq_gamma()
-  if (iq == 0) call errstop('compute_epsint','q = 0 not in the q-point set')
-  call q0_int(epsint(:,:,:,iq))
+  call epsint_q0(z0,act0,eta)
+  deallocate(z0,act0)
 end if
-have_epsint=.true.
-write(*,'("  eps_int computed: ",I0," q-points x ",I0," k-points x ",I0, &
- &" state pairs x ",I0," G,G'' x ",I0," frequencies")') nqpt,nkptnr,nstates**2,ng2,nw
+call epsint_done('eps_int computed (ELK grid)')
 end subroutine
 
 !----------------------------------------------------------------------
-! b(ng2,ncol), columns (i,j,k) in this order: move the columns of the pairs with
-! |Omega (f_i - f_jk+q)/N_k| >= 1e-8 to the front (in place, order kept) and set
-! zc(p,w) = Omega (f_i - f_j)/N_k / (w + e_i - e_j + i eta) for them
+! pair weights of the grid, column ic = (i,j,k) (i fastest):
+!   z(w,ic) = Omega (f_ik - f_jk+q)/N_k / (w + e_ik - e_jk+q + i eta)   [ / e_ij if ldiv ]
+! act(ic) = .true. for the pairs with |Omega (f_i - f_j)/N_k| >= 1e-8
 !----------------------------------------------------------------------
-subroutine pack_pairs(iq,b,ng2,ncol,zc,np)
-integer, intent(in) :: iq,ng2,ncol
-complex(8), intent(inout) :: b(ng2,ncol)
-complex(8), intent(out) :: zc(ncol,nw)
-integer, intent(out) :: np
+subroutine grid_weights(iq,z,act,ldiv)
+integer, intent(in) :: iq
+complex(8), intent(out) :: z(nw,nstates*nstates*nkptnr)
+logical, intent(out) :: act(nstates*nstates*nkptnr)
+logical, intent(in), optional :: ldiv
 integer ik,jkq,isym,ist,jst,ic
 real(8) t1,eij
-character(256) msg
-np=0
+logical div
+div=.false.
+if (present(ldiv)) div=ldiv
 ic=0
 do ik=1,nkptnr
 ! irreducible k+q (elkeig/elkocc(:,ik) already hold the values at k)
@@ -95,20 +90,125 @@ do ik=1,nkptnr
     do ist=1,nstates
       ic=ic+1
       t1=omega*(elkocc(ist,ik)-elkocc(jst,jkq))/dble(nkptnr)
-      if (abs(t1) < 1.d-8) cycle
-      if (.not.all(ieee_is_finite(dble(b(:,ic))))) then
-        write(msg,'("non-finite VZZ for a contributing pair: iq=",I0," ik=",I0, &
-         &" ist=",I0," jst=",I0," (degenerate states with different occupancies?)")') &
-         iq,ik,ist,jst
-        call errstop('compute_epsint',trim(msg))
-      end if
-      np=np+1
-      if (np /= ic) b(:,np)=b(:,ic)
+      act(ic)=(abs(t1) >= 1.d-8)
+      if (.not.act(ic)) cycle
       eij=elkeig(ist,ik)-elkeig(jst,jkq)
-      zc(np,:)=t1/cmplx(w(:)+eij,eta,8)
+      z(:,ic)=t1/cmplx(w(:)+eij,eta,8)
+      if (div) z(:,ic)=z(:,ic)/eij
     end do
   end do
 end do
+end subroutine
+
+!======================================================================
+! eps_int from pair weights (shared by Part 1 and Part 2)
+!======================================================================
+subroutine epsint_alloc
+if (allocated(epsint)) deallocate(epsint)
+allocate(epsint(ngrf,ngrf,nw,nqpt))
+epsint(:,:,:,:)=0.d0
+have_epsint=.false.
+end subroutine
+
+!----------------------------------------------------------------------
+! eps_GG'(q,w) = delta_GG' - sum_ic VZZ_GG'(ic,q) z(w,ic) over the active columns
+! ic = (i,j,k): one matrix product per q-point (BLAS 3, threaded if BCSDiel is
+! linked to a threaded BLAS). z is compacted in place (destroyed).
+!----------------------------------------------------------------------
+subroutine epsint_q(iq,z,act)
+integer, intent(in) :: iq
+complex(8), intent(inout) :: z(nw,nstates*nstates*nkptnr)
+logical, intent(in) :: act(nstates*nstates*nkptnr)
+integer ng2,ncol,np,ic,iw,ig,ist,jst,ik,nbad
+logical lq0
+character(256) msg
+complex(8), allocatable, save :: b(:,:,:,:,:)
+ng2=ngrf*ngrf
+ncol=nstates*nstates*nkptnr
+if (.not.allocated(b)) allocate(b(ngrf,ngrf,nstates,nstates,nkptnr))
+call get_vzzq(iq,b)
+lq0=(iq == iq_gamma())
+nbad=0
+np=0
+do ic=1,ncol
+  if (.not.act(ic)) cycle
+  call col2ijk(ic,ist,jst,ik)
+  if (.not.all(ieee_is_finite(dble(b(:,:,ist,jst,ik))))) then
+! q = 0: ELK's G = 0 row and column of a pair with e_i = e_j (same state, or degenerate
+! states) is |p|^2/e_ij^2, not finite. Random points give such pairs (intraband, f_n /= f_m
+! at different k of the q = 0 cell); their G = 0 part is dropped (q0mode 1 replaces that
+! row and column by the head and wings from p; the intraband part is the Drude term)
+    if (lq0.and.all(ieee_is_finite(dble(b(2:,2:,ist,jst,ik))))) then
+      do ig=1,ngrf
+        if (.not.ieee_is_finite(dble(b(ig,1,ist,jst,ik)))) b(ig,1,ist,jst,ik)=0.d0
+        if (.not.ieee_is_finite(dble(b(1,ig,ist,jst,ik)))) b(1,ig,ist,jst,ik)=0.d0
+      end do
+      nbad=nbad+1
+    else
+      write(msg,'("non-finite VZZ for a contributing pair: iq=",I0," ik=",I0, &
+       &" ist=",I0," jst=",I0," (degenerate states with different occupancies?)")') &
+       iq,ik,ist,jst
+      call errstop('epsint_q',trim(msg))
+    end if
+  end if
+  np=np+1
+  if (np /= ic) then
+    call copycol(b,ic,np)
+    z(:,np)=z(:,ic)
+  end if
+end do
+if (nbad > 0) then
+  write(msg,'(I0," pairs with e_i = e_j at q = 0: their non-finite G = 0 row/column of ", &
+   &"VZZ is set to zero")') nbad
+  if (q0mode == 1) then
+    write(*,'("  ",A," (replaced by the head and wings, q0mode 1)")') trim(msg)
+  else
+    call warning('epsint_q',trim(msg)//': with q0mode 0 their q = 0 head is missing, '// &
+     'use q0mode 1')
+  end if
+end if
+if (np > 0) call zgemm('N','T',ng2,nw,np,(-1.d0,0.d0),b,ng2,z,nw,(0.d0,0.d0), &
+ epsint(1,1,1,iq),ng2)
+do iw=1,nw
+  do ig=1,ngrf
+    epsint(ig,ig,iw,iq)=epsint(ig,ig,iw,iq)+1.d0
+  end do
+end do
+end subroutine
+
+! column ic -> (ist,jst,ik), ist fastest
+pure subroutine col2ijk(ic,ist,jst,ik)
+integer, intent(in) :: ic
+integer, intent(out) :: ist,jst,ik
+ist=mod(ic-1,nstates)+1
+jst=mod((ic-1)/nstates,nstates)+1
+ik=(ic-1)/(nstates*nstates)+1
+end subroutine
+
+! b(:,np) = b(:,ic) with b seen as (ngrf^2, ncol)
+subroutine copycol(b,ic,np)
+complex(8), intent(inout) :: b(ngrf*ngrf,*)
+integer, intent(in) :: ic,np
+b(:,np)=b(:,ic)
+end subroutine
+
+! q = 0: 3 x 3 head and Cartesian wings projected on q0dir, Drude term (q0mode 1)
+subroutine epsint_q0(z0,act0,etah)
+complex(8), intent(in) :: z0(nw,nstates*nstates*nkptnr)
+logical, intent(in) :: act0(nstates*nstates*nkptnr)
+real(8), intent(in) :: etah
+integer iq
+iq=iq_gamma()
+if (iq == 0) call errstop('epsint_q0','q = 0 not in the q-point set')
+call q0_int(epsint(:,:,:,iq),z0,act0,etah)
+end subroutine
+
+subroutine epsint_done(label)
+character(*), intent(in) :: label
+have_epsint=.true.
+write(*,'("  ",A,": ",I0," q-points x ",I0," k-points x ",I0, &
+ &" state pairs x ",I0," G,G'' x ",I0," frequencies")') label,nqpt,nkptnr, &
+ nstates**2,ngrf*ngrf,nw
 end subroutine
 
 !======================================================================

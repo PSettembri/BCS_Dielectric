@@ -3,7 +3,8 @@
 !
 ! Part 1 (grid, tasks 0-10)   : modules m_setup, m_elkio, m_response,
 !                               m_histogram (validated against ELK)
-! Part 2 (random, tasks 11-19): sampling.f90, eps_rand.f90 (in development)
+! Part 2 (random, tasks 12-13): module m_random (eps_int of the window from
+!                               random k-points, grid matrix elements)
 !----------------------------------------------------------------------
 program bcsdiel
 use modmain
@@ -12,6 +13,7 @@ use m_setup, only: read_input, task_init
 use m_elkio, only: read_vzz
 use m_q0, only: read_pmatq0
 use m_response
+use m_random, only: task_read_random, task_epsint_random
 implicit none
 integer(8) c0,c1,crate
 character(64) msg
@@ -54,23 +56,10 @@ do itask=1,ntasks
   case(10)
     call task_combine()
 ! ------------------------------------------------ Part 2: random k-points
-  case(11)
-    call montecarlo
-    write(*,'("  kp_random.dat written")')
   case(12)
-    call read_rand
-    write(*,'("  kp_random.dat read")')
-  case(13,14)
-    call eps_gg_rand
-  case(15)
-    call eps_gg_file_rand
-  case(16,17)
-    call eps_gg1_rand
-  case(18)
-    call grid
-    call eps_gg1_file_rand
-  case(19)
-    call combine_rand
+    call task_read_random()
+  case(13)
+    call task_epsint_random()
   case default
     write(msg,'("task not defined : ",I0)') task
     call errstop('bcsdiel',trim(msg))

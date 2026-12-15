@@ -13,15 +13,15 @@ FC     ?= gfortran
 ifeq ($(FC),f77)
   FC = gfortran
 endif
-FFLAGS ?= -O2 -g -Wall
-DEBUGFLAGS = -O0 -g -Wall -fcheck=all -ffpe-trap=invalid,zero,overflow -fbacktrace
+FFLAGS ?= -O2 -g -Wall -fopenmp
+DEBUGFLAGS = -O0 -g -Wall -fopenmp -fcheck=all -ffpe-trap=invalid,zero,overflow -fbacktrace
 LIBS   ?= -llapack -lblas
 
 EXE = BCSdiel
 
 # order matters: modules before their users
-SRC = modmain.f90 modrand.f90 utils.f90 elkio.f90 setup.f90 histogram.f90 \
-      q0.f90 response.f90 cft.f90 sampling.f90 eps_rand.f90 bcsdiel.f90
+SRC = modmain.f90 utils.f90 elkio.f90 setup.f90 histogram.f90 \
+      q0.f90 response.f90 random.f90 bcsdiel.f90
 OBJ = $(SRC:.f90=.o)
 
 all: $(EXE)
@@ -44,13 +44,12 @@ debug:
 # module dependencies
 utils.o:     modmain.o
 elkio.o:     modmain.o utils.o
-setup.o:     modmain.o modrand.o utils.o elkio.o
+setup.o:     modmain.o utils.o elkio.o
 histogram.o: modmain.o utils.o
 q0.o:        modmain.o utils.o
 response.o:  modmain.o utils.o elkio.o histogram.o q0.o
-sampling.o:  modmain.o modrand.o utils.o elkio.o
-eps_rand.o:  modmain.o modrand.o utils.o
-bcsdiel.o:   modmain.o utils.o setup.o elkio.o q0.o response.o
+random.o:    modmain.o utils.o q0.o response.o
+bcsdiel.o:   modmain.o utils.o setup.o elkio.o q0.o response.o random.o
 
 clean:
 	rm -f *.o *.mod $(EXE)

@@ -5,7 +5,7 @@ module m_utils
 implicit none
 private
 public :: errstop, warning, gname, fexists, ensure_dir
-public :: r3frac, findkpt, fermi, inv_lfe, sdelta
+public :: r3frac, findkpt, inv_lfe, sdelta, stheta
 
 contains
 
@@ -77,22 +77,6 @@ write(*,'(" Requested k-point : ",3G18.10)') vpl
 call errstop('findkpt','equivalent k-point not in set')
 end subroutine
 
-! spin-degenerate Fermi-Dirac occupation, Part 2
-subroutine fermi(e,occ)
-use modmain, only: elkfermi,smear
-real(8), intent(in) :: e
-real(8), intent(out) :: occ
-real(8) x
-x=(e-elkfermi)/smear
-if (x < -50.d0) then
-  occ=2.d0
-else if (x > 50.d0) then
-  occ=0.d0
-else
-  occ=2.d0/(exp(x)+1.d0)
-end if
-end subroutine
-
 ! in-place inversion of a complex matrix (LAPACK zgetrf + zgetri)
 subroutine inv_lfe(n,a)
 integer, intent(in) :: n
@@ -151,6 +135,51 @@ case(5)
 case default
   sdelta=0.d0
   call errstop('sdelta','smearing type not defined')
+end select
+end function
+
+! smooth step function of ELK (stheta.f90), the integral of sdelta: the occupancy
+! of a state is occmax*stheta(stype,(E_F - e)/swidth) (ELK occupy)
+real(8) function stheta(stype,x)
+integer, intent(in) :: stype
+real(8), intent(in) :: x
+real(8), parameter :: sqpi=1.7724538509055160273d0
+real(8) t0
+select case(stype)
+case(0)
+  stheta=0.5d0*(1.d0+erf(x))
+case(1,2)
+! ELK stheta_mp: erf part plus sum_i (-1)^i/(i! 4^i) H_(2i-1)(x) (-exp(-x^2)/sqrt(pi))
+  if (x < -12.d0) then
+    stheta=0.d0
+  else if (x > 12.d0) then
+    stheta=1.d0
+  else
+    t0=-exp(-x**2)/sqpi
+    stheta=0.5d0*(1.d0+erf(x))-t0/4.d0*(2.d0*x)
+    if (stype == 2) stheta=stheta+t0/(2.d0*16.d0)*(8.d0*x**3-12.d0*x)
+  end if
+case(3)
+  if (x > 50.d0) then
+    stheta=1.d0
+  else if (x < -50.d0) then
+    stheta=0.d0
+  else
+    stheta=1.d0/(1.d0+exp(-x))
+  end if
+case(4)
+  if (x <= -0.5d0) then
+    stheta=0.d0
+  else if (x < 0.5d0) then
+    stheta=x+0.5d0
+  else
+    stheta=1.d0
+  end if
+case(5)
+  stheta=0.5d0+atan(2.d0*x)/3.1415926535897932385d0
+case default
+  stheta=0.d0
+  call errstop('stheta','smearing type not defined')
 end select
 end function
 

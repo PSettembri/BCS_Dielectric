@@ -87,33 +87,39 @@ end subroutine
 ! window part: replace row and column G = 0 of eps_int(q=0) by the projected
 ! 3 x 3 head and Cartesian wings, and add the Drude term
 !======================================================================
-subroutine q0_int(eps)
+subroutine q0_int(eps,z0,act,etah)
 complex(8), intent(inout) :: eps(ngrf,ngrf,nw)
-integer ik,ist,jst,iw
-real(8) t1,eij,fp,sfp
+! z0(iw,ic) = sum over the pairs of column ic = (i,j,k) of
+!   (Omega/N_k) (f_i - f_j) / (w + e_ij + i eta) / e_ij
+! (one pair per column on the grid; several, with their own e_ij, for random points)
+complex(8), intent(in) :: z0(nw,nstates*nstates*nkptnr)
+logical, intent(in) :: act(nstates*nstates*nkptnr)
+! broadening of the 1/(w + i eta) factor of the head (that of z0)
+real(8), intent(in) :: etah
+integer ik,ist,jst,iw,ic
+real(8) fp,sfp
 complex(8) qp,z1
-complex(8), allocatable :: cw(:),h(:),wu(:,:),wl(:,:)
+complex(8), allocatable :: h(:),wu(:,:),wl(:,:)
 if (.not.allocated(pq0)) call errstop('q0_int','PMATQ0 not read: add task 1')
-allocate(cw(nw),h(nw),wu(ngrf,nw),wl(ngrf,nw))
+allocate(h(nw),wu(ngrf,nw),wl(ngrf,nw))
 h(:)=0.d0
 wu(:,:)=0.d0
 wl(:,:)=0.d0
 fp=4.d0*pi
 sfp=sqrt(fp)
+ic=0
 do ik=1,nkptnr
-  do ist=1,nstates
-    do jst=1,nstates
-      t1=omega*(elkocc(ist,ik)-elkocc(jst,ik))/dble(nkptnr)
-      if (abs(t1) < 1.d-8) cycle
-      eij=elkeig(ist,ik)-elkeig(jst,ik)
-      cw(:)=t1/cmplx(w(:)+eij,eta,8)
+  do jst=1,nstates
+    do ist=1,nstates
+      ic=ic+1
+      if (.not.act(ic)) cycle
 ! q^.p with p = pmat/Omega
       qp=dot_product(q0dir,pq0(:,ist,jst,ik))/omega
-      z1=(-fp/eij)*abs(qp)**2
-      h(:)=h(:)+cw(:)/cmplx(w(:),eta,8)*z1
+      z1=-fp*abs(qp)**2
+      h(:)=h(:)+z0(:,ic)/cmplx(w(:),etah,8)*z1
       do iw=1,nw
-        wu(2:,iw)=wu(2:,iw)+cw(iw)*(-sfp/eij)*qp*conjg(sq0(2:,ist,jst,ik))
-        wl(2:,iw)=wl(2:,iw)+cw(iw)*(-sfp/eij)*conjg(qp)*sq0(2:,ist,jst,ik)
+        wu(2:,iw)=wu(2:,iw)+z0(iw,ic)*(-sfp)*qp*conjg(sq0(2:,ist,jst,ik))
+        wl(2:,iw)=wl(2:,iw)+z0(iw,ic)*(-sfp)*conjg(qp)*sq0(2:,ist,jst,ik)
       end do
     end do
   end do
