@@ -65,13 +65,12 @@ The code has two parts.
   The goal is to replace the interpolated eigenvalues with eigenvalues
   (and, later, gaps $\Delta_{\kk}$) coming from an SC-DFT calculation on the
   same random set, and to compute the BCS dielectric function.
-  Tasks 11--19.
+  Tasks 12--13 (rewritten in December 2026, Section~\ref{sec:part2}; the sampling for gapped
+  materials, task 11, and the BCS kernel are the next phases).
 \end{description}
 
-The repository also contains \code{response_functions.f90}, a prototype of the
-BCS (Bogoliubov--quasiparticle) response function. It is \emph{not} compiled
-(commented out in the \code{Makefile}) and refers to fields that do not exist
-in the present modules (Section~\ref{sec:respfun}).
+The BCS prototype \code{response_functions.f90} (never compiled, Section~\ref{sec:respfun}) was removed
+together with the former Part 2 code; it is kept in the git history.
 
 %=====================================================================
 \section{Theory}
@@ -173,7 +172,7 @@ external part is a smooth background.
 \subsection{Monte-Carlo sampling of the internal bands (Part 2)}
 \label{sec:mc-theory}
 
-\paragraph{Sampling distribution.}
+\paragraph{Sampling distribution (former task 11, to be rewritten).}
 For each internal band $b$, random points $\kk_n$ are drawn uniformly in the
 unit cube of lattice coordinates and accepted with probability
 $P(\xi_{b\kk})$, $\xi=\epsilon-E_F-\code{fe_shift}$, with the Saxon--Woods profile
@@ -203,27 +202,41 @@ exact for a band that is a trigonometric polynomial of range
 $<n_i/2$ lattice vectors). The energy at a random $\kk$ is then obtained by
 inverse-distance weighting of the 8 corners of the enclosing \code{nr}-cell.
 
-\paragraph{Double-sum estimator for $\chi^0$.}
-With two independent random sets, the $\kk$-sum in Eq.~(\ref{eq:chi0}) becomes
-a double sum over pairs $(n,m)$ and the constraint $\kk_m=\kk_n+\qq$ is
-enforced by binning $\qq_{nm}=\kk_m-\kk_n$ onto a dense
-$\qq$ grid with $N_q=$ \code{nfinq(1)nfinq(2)nfinq(3)} cells:
+\paragraph{Estimator for $\chi^0$ with grid matrix elements (task 13).}
+With the weights normalised per band, $\sum_{n\in b}w_n F(\kk_n)$ estimates the Brillouin-zone
+average of $F$. The $\kk$-sum of Eq.~(\ref{eq:chi0}) becomes a double sum over pairs $(n,m)$ of random
+points; the constraint $\kk_m=\kk_n+\qq$ is enforced by assigning each pair to the ELK grid point
+$\qq_c$ nearest to $\qq_{nm}=\kk_m-\kk_n$ (each grid point is a cell of volume $V_{\rm BZ}/N_k$, so
+$V_{\rm BZ}\,\delta(\kk_m-\kk_n-\qq)\to N_k\,\mathbb 1[\qq_{nm}\in c(\qq)]$).
+The matrix elements are those of the grid: with $S$ the crystal symmetry such that
+$S^T\qq_c\equiv\qq_{\rm irr}$ (\code{findkpt}), the whole pair is rotated, $\kk\to S^T\kk$; the
+energies are invariant and the Bloch states periodic in $\kk$, so $S^T\kk_m\equiv S^T\kk_n+\qq_{\rm irr}$
+and no rotation of $\GG$ (nor non-symmorphic phase) is needed. $S^T\kk_n$ is rounded to the grid point
+$\kk$. All pairs that land on the same $(\qq_{\rm irr},\kk,i,j)$ share
+$B^{ij}_{\GG\Gp}(\kk,\qq_{\rm irr})$, so only the scalar weights differ from Part 1:
 \begin{equation}
-\tilde\chi^{0,\rm int}_{\GG\Gp}(\qq_c,\omega)\simeq
-\Omega\,N_q\!\!\sum_{(n,m):\,\qq_{nm}\in c}\! w_n w_m\,
-\frac{f_n-f_m}{\omega+\epsilon_n-\epsilon_m+i\eta}\,
-B^{b_n b_m}_{\GG\Gp}(\kk_n,\qq_c) ,
+\tilde\chi^{0,\rm int}_{\GG\Gp}(\qq_{\rm irr},\omega)=\sum_{\kk,i,j}B^{ij}_{\GG\Gp}(\kk,\qq_{\rm irr})\,
+z_{\kk ij}(\omega),\qquad
+z_{\kk ij}(\omega)=\frac{\Omega N_k}{m_q}\!\!\sum_{(n,m)\to(\qq_{\rm irr},\kk,i,j)}\!\! w_nw_m
+\frac{f_n-f_m}{\omega+\epsilon_n-\epsilon_m+i\eta_{\rm r}} ,
 \label{eq:chi0mc}
 \end{equation}
-because $V_{\rm BZ}\,\delta(\kk'-\kk-\qq)\simeq N_q\,\mathbb 1[\kk'-\kk\in c(\qq)]$.
-The matrix elements $B$ are not known at the random points; the present code
-takes them at the nearest ELK grid point ($\qq_{nm}$ rounded to the ELK $\qq$
-grid, then rotated to the irreducible wedge, and $\kk_n$ rotated accordingly
-and rounded to the ELK $\kk$ grid), see Section~\ref{sec:indexing}.
-Note that the factor $N_q$ in Eq.~(\ref{eq:chi0mc}) is \emph{absent} in the
-present implementation (issue P2-1).
+where $m_q$ is the number of full-grid $\qq$ in the star of $\qq_{\rm irr}$ (the pairs of the whole star are
+used) and $\eta_{\rm r}=$\code{eta_rand}. On the grid ($w=1/N_k$, ELK energies)
+$z$ reduces to the Part 1 weight $\Omega(f_i-f_j)/N_k/(\omega+\epsilon_{ij}+i\eta)$ exactly; the matrix
+product $[n_G^2\times N_kn_{\rm st}^2]\cdot[N_kn_{\rm st}^2\times n_\omega]$ is the one of Part 1, so the
+cost of the random part is the scalar pair loop, $O(N_{\rm pairs}\,n_\omega)$.
+Occupancies are those of ELK, $f=f_{\max}\,\tilde\theta((E_F-\epsilon)/\sigma)$ with ELK's
+\code{stype} and \code{swidth}, before the scissor; pairs with
+$|\Omega(f_n-f_m)/N_k|<10^{-8}$ are skipped, the Part 1 cut.
 
-\paragraph{Target: BCS response.}
+At $\qq=0$ (\code{q0mode 1}) the head and wings use $z^0_{\kk ij}$, the same sum with an extra $1/(\epsilon_n-\epsilon_m)$,
+over the pairs of \emph{different} states of the $\qq=0$ cell
+(Section~\ref{sec:q0}); same-state pairs at different $\kk$ of that cell are the intraband part
+(Drude term, computed from the grid). Their $\GG=0$ row and column of VZZ, $|\mathbf p|^2/\epsilon_{ij}^2$
+with $\epsilon_{ij}=0$, is not finite and is set to zero (replaced by the head and wings with \code{q0mode 1}).
+
+\paragraph{Target: BCS response.}\paragraph{Target: BCS response.}
 In the BCS case each normal state $\epsilon_{n}$ is replaced by quasiparticle
 energies $\pm E_n=\pm\sqrt{\xi_n^2+\Delta_n^2}$ with coherence factors
 $u_n^2,v_n^2,u_nv_n$, giving the four (eight) terms prototyped in
@@ -340,12 +353,11 @@ File & Routine (module) & Content used \\
 \midrule
 \code{input.in} & \code{read_input} (\code{m_setup}) & BCSDiel input (Table~\ref{tab:input}) \\
 \code{VARIABLES.OUT} & \code{read_elk_variables} (\code{m_elkio}) & \code{avec, bvec, omega, symlat, lsplsymc, lspnsymc, vtlsymc, ngridk, ngridq, vkloff, nkpt, nkptnr, vkl, ivk, ivkik, ivkiknr, nqpt, vql, ivq, ivqiq, ivqiqnr, wqpt, ngrf, ivg, nstsv, nstminrf, nstmaxrf, nwrf, wrf, swidth, scissor} \\
-\code{EFERMI.OUT} & \code{read_fermi} & $E_F$ \\
+\code{EFERMI.OUT} & \code{read_fermi} & $E_F$ (10 digits; the 14-digit \code{efermi} of \code{VARIABLES.OUT} is used when present) \\
 \code{EVALSV.OUT}, \code{OCCSV.OUT} & \code{read_eigenvalues} & $\epsilon_{i\kk}$, $f_{i\kk}$ (binary, full precision); fallback \code{EIGVAL.OUT} with a warning \\
 \code{VZZ/VZZ_<G>_<G'>.OUT} & \code{read_vzz} (task 1) & $B^{ij}_{\GG\Gp}(\kk,\qq)$; header and $\kk/\qq$ vectors checked \\
 \code{EPSELK/}\newline\code{EPS_<G>_<G'>_exp.OUT} & \code{read_epsfile} (task 10) & $\varepsilon^{\rm ext}_{\GG\Gp}(\qq,\omega)$; frequency grid checked \\
-\code{GAP.OUT} & \code{read_gap} (task 11) & last number = gap \\
-\code{kp_random.dat} & \code{read_rand} (task 12) & random points \\
+\code{rand_file} (\code{kp_random.dat}) & \code{task_read_random} (\code{m_random}, task 12) & random points of the window (format in Section~\ref{sec:part2}) \\
 \bottomrule
 \end{longtable}
 ELK must be run with \code{wrtvars .true.}. \code{VARIABLES.OUT} is opened in append mode by
@@ -367,7 +379,6 @@ Keyword & Default & Meaning \\
 \code{tasks} & -- & list of tasks (Table~\ref{tab:tasks}) \\
 \code{wminrf, wmaxrf, dwrf} & -- & \emph{obsolete}, ignored with a warning: the grid is ELK's \code{wrf} \\
 \code{eta} & ELK \code{swidth} & broadening $\eta$ (Ha); a different value is used but gives a warning (inconsistent with $\varepsilon^{\rm ext}$) \\
-\code{smear} & none & Fermi--Dirac width for \code{fermi} (Part 2 occupations) \\
 \code{epslat} & $10^{-6}$ & lattice tolerance \\
 \code{kisto} & 0 ($\Rightarrow$ max) & largest $|\qq+\GG|$ in histogram (keV) \\
 \code{dbin} & 0.5 & histogram bin (keV) \\
@@ -382,18 +393,12 @@ Keyword & Default & Meaning \\
 \code{drude_degtol} & $10^{-6}$ & degeneracy tolerance (Ha) \\
 \multicolumn{3}{l}{Unknown keywords produce a warning.}\\
 \midrule
-\code{nob} & 0 ($\Rightarrow n_{\rm st}$) & number of sampled bands (allocates \code{nkib}) \\
-\code{n1} & 0 ($\Rightarrow$\code{nstminrf}) & first sampled state, ELK (absolute) index; \code{n1..n1+nob-1} must lie in $W$ \\
-\code{nktot} & 10000 & total number of random points \\
-\code{nkib} & auto & points per band; read only if \code{nob} and \code{autokp=.false.} were given \emph{before} \\
-\code{autokp} & \code{.true.} & automatic \code{nkib} (\code{set_nkib}) \\
-\code{ef_window} & 0 & offset in the \code{set_nkib} distribution \\
-\code{fe_shift} & 0 & extra shift of the energy zero \\
-\code{pmin, width, skin} & 0.01, 0.002, 0.02 & Saxon--Woods parameters, Eq.~(\ref{eq:sw}) \\
-\code{nr} & 120 120 120 & FFT interpolation grid \\
-\code{irand} & 0 & random seed offset \\
-\code{fermi_velocity} & \code{.true.} & also interpolate band velocities \\
-\code{nfinq} & 30 30 30 & dense $\qq$ grid (\emph{overwritten to 30} in \code{montecarlo}) \\
+\code{rand_file} & \code{kp_random.dat} & random points of the window (Part 2, task 12) \\
+\code{rand_eunit} & \code{ha} & energy unit of \code{rand_file}: \code{ha} or \code{ry} \\
+\code{rand_eref} & \code{ef} & energies relative to $E_F$ (\code{ef}) or absolute, same zero as ELK (\code{abs}) \\
+\code{rand_band_offset} & 0 & ELK state index $=$ band of \code{rand_file} $+$ offset; points outside the window are skipped \\
+\code{eta_rand} & $\eta$ & broadening of the random part (Ha) \\
+\code{rand_mem} & 16 & memory (GB) for the pair weights $z$ of a block of $\qq$-points; more blocks mean more passes over the pairs \\
 \bottomrule
 \end{longtable}
 
@@ -415,13 +420,8 @@ Task & Routine & Action \\
 9 & \code{task_eps_gg1_file} & same as 8 from \code{EPS/eps_gg1_*.dat} \\
 10 & \code{task_combine} & Eq.~(\ref{eq:split}) with ELK $\varepsilon^{\rm ext}$ and $\varepsilon^{\rm int}$ (in memory, or from \code{EPS/eps_gg1_*.dat}), inversion, \code{epsgg_total_frominverse.dat}, LFE histogram \\
 \midrule
-11 & \code{montecarlo} & FFT interpolation, random sampling, writes \code{kp_random.dat}; calls \code{grid} \\
-12 & \code{read_rand} & read \code{kp_random.dat}; calls \code{grid} \\
-13 / 14 & \code{eps_gg_rand} & $\varepsilon^{\rm int}_{\GG\GG}$ on dense $\qq$ grid from random points (13 writes \code{EPS/eps_gg_*_rand.dat}); histogram call commented out \\
-15 & \code{eps_gg_file_rand} & histogram from \code{EPS/eps_gg_*_rand.dat} \\
-16 / 17 & \code{eps_gg1_rand} & full $\varepsilon^{\rm int}_{\GG\Gp}$ from random points (16 writes files) \\
-18 & \code{grid}, \code{eps_gg1_file_rand} & LFE histogram from \code{EPS/eps_gg1_*_rand.dat} (needs task 11 or 12 first; \code{grid} would then be called twice) \\
-19 & \code{combine_rand} & ELK $\varepsilon^{\rm ext}$ (interpolated to dense grid) + random $\varepsilon^{\rm int}$ \\
+12 & \code{task_read_random} & read \code{rand_file}: window points, units, offset, occupancies, weights renormalised per state \\
+13 & \code{task_epsint_random} & $\varepsilon^{\rm int}$ from the random points, Eq.~(\ref{eq:chi0mc}) (needs tasks 1 and 12); tasks 2--10 then use it instead of the grid $\varepsilon^{\rm int}$ \\
 \bottomrule
 \end{longtable}
 
@@ -429,7 +429,7 @@ Typical sequences:
 \code{0 1 2 3 7} (grid check),
 \code{0 1 7 10} with \code{combination=.true.} (grid, internal+external; the test \code{tests/Si_444} runs \code{0 1 2 3 4 7 10}),
 \code{0 9 10} (recombine from saved files),
-\code{0 1 11 16 19} (random).
+\code{0 1 12 13 2 3 4 8 10} with \code{combination=.true.} (random points: the same outputs as Part 1).
 
 %=====================================================================
 \section{Code structure}
@@ -445,7 +445,7 @@ Typical sequences:
   >={Stealth[length=2mm]}]
 \node[file] (elk) at (0,0) {ELK\_mod task 181\\ (write\_vzz, write\_eps)};
 \node[file] (vzzf) at (-4,-1.5) {VZZ/VZZ\_G\_G'.OUT};
-\node[file] (meta) at (0,-1.5) {VARIABLES, EFERMI,\\ EVALSV, OCCSV, (GAP)};
+\node[file] (meta) at (0,-1.5) {VARIABLES, EFERMI,\\ EVALSV, OCCSV};
 \node[file] (epsx) at (4,-1.5) {EPSELK/\\EPS\_G\_G'\_exp.OUT};
 \draw[->] (elk) -- (vzzf); \draw[->] (elk) -- (meta); \draw[->] (elk) -- (epsx);
 \node[rout] (t1) at (-4,-3) {task 1: read\_vzz};
@@ -464,18 +464,15 @@ Typical sequences:
 \node[res] (iso) at (-3.5,-8.2) {histogram $\to$\\ eps\_iso\_lfe.dat};
 \draw[->] (comb) -- (iso);
 % part 2
-\node[rout] (mc) at (3.5,-4.9) {task 11: montecarlo (FFT + Saxon--Woods)\\ or task 12: read\_rand (kp\_random.dat)};
+\node[rout] (mc) at (3.5,-4.9) {task 12: read\_random\\ (rand\_file: k, e, w, band)};
 \draw[->] (t0) -- (mc);
-\node[rout] (gr) at (3.5,-6.2) {grid: (k$_n$,k$_m$) $\to$ (q$_{\rm irr}$, S$^T$k$_n$, S$^T$G)};
+\node[rout] (gr) at (3.5,-6.4) {task 13: pairs (k$_n$,k$_m$) $\to$ (q$_{\rm irr}$, S$^T$k$_n$, i, j)\\ weights z, then the Part 1 zgemm};
 \draw[->] (mc) -- (gr);
-\node[rout] (er) at (3.5,-7.5) {tasks 13--18: eps\_gg(1)\_rand\\ (uses vzzkq from task 1)};
+\draw[->] (t1) .. controls (0,-5.6) .. (gr);
+\node[rout] (er) at (3.5,-8.0) {tasks 2--10 with eps\_int\\ of the random points};
 \draw[->] (gr) -- (er);
-\node[rout] (cr) at (3.5,-8.8) {task 19: combine\_rand};
-\draw[->] (er) -- node[right,font=\scriptsize\ttfamily]{EPS/eps\_gg1\_*\_rand} (cr);
-\node[file] (ex2) at (6.6,-8.8) {EPS\_*\_exp};
-\draw[->] (ex2) -- (cr);
-\node[res] (isor) at (3.5,-10.3) {symmetrization +\\ istogram\_rand};
-\draw[->] (cr) -- (isor);
+\node[res] (isor) at (3.5,-9.5) {same outputs as Part 1};
+\draw[->] (er) -- (isor);
 \end{tikzpicture}
 \end{center}
 
@@ -488,49 +485,38 @@ The former one-routine-per-file layout (about 40 files) was merged by purpose:
 File & Content & Tasks \\
 \midrule
 \code{modmain.f90} & module \code{modmain}: global data & all \\
-\code{modrand.f90} & module \code{modrand}: Part 2 derived types & 11--19 \\
-\code{utils.f90} & module \code{m_utils}: errors, \code{gname}, \code{findkpt}, \code{r3frac}, \code{fermi}, \code{inv_lfe} & all \\
+\code{utils.f90} & module \code{m_utils}: errors, \code{gname}, \code{findkpt}, \code{r3frac}, \code{sdelta}, \code{stheta}, \code{inv_lfe} & all \\
 \code{elkio.f90} & module \code{m_elkio}: all ELK readers, \code{EPS} file reader/writer & 0, 1, 6, 9, 10 \\
 \code{setup.f90} & module \code{m_setup}: \code{read_input}, \code{task_init}, maps, checks & 0 \\
 \code{histogram.f90} & module \code{m_histogram}: $|\qq+\GG|$ histogram & 4--10 \\
 \code{q0.f90} & module \code{m_q0}: $\qq=0$ head/wings (\code{PMATQ0.OUT}, \code{EPSQ0_exp.OUT}), Drude term & 1--10 \\
-\code{response.f90} & module \code{m_response}: $\varepsilon^{\rm int}$ and tasks 2--10 & 2--10 \\
-\code{sampling.f90} & \code{montecarlo}, \code{set_mesh_and_el}, \code{fft_interpolation}, \code{random_kp}, \code{read_rand}, \code{grid} & 11, 12 \\
-\code{eps_rand.f90} & \code{eps_*_rand}, \code{combine_rand}, \code{interpolation}, \code{symmetrization}, \code{istogram_rand} & 13--19 \\
-\code{cft.f90} & Singleton FFT & 11 \\
+\code{response.f90} & module \code{m_response}: $\varepsilon^{\rm int}$ from pair weights, tasks 2--10 & 2--10 \\
+\code{random.f90} & module \code{m_random}: random points, pair weights (Part 2) & 12, 13 \\
 \code{bcsdiel.f90} & main program, task dispatch & \\
 \bottomrule
 \end{tabular}
 \end{center}
-\code{sampling.f90} and \code{eps_rand.f90} are the former Part 2 files concatenated \emph{without}
-changes of logic except the fixes marked in Table~\ref{tab:p2}; they will become modules when Part 2
-is reworked. \code{response_functions.f90} (BCS prototype) is not compiled.
+The former Part 2 files (\code{sampling.f90}, \code{eps_rand.f90}, \code{modrand.f90}, \code{cft.f90}) and the
+prototype \code{response_functions.f90} were removed in December 2026 (git history); Part 2 is the module
+\code{m_random}.
 
 \subsection{Modules}
 
-\paragraph{\code{modmain}} (global). Lattice (\code{avec, bvec, omega, omegabz}); \code{elkfermi, elkgap,
-smear, scissor}; eigenvalues \code{elkeig(nstates,nkptnr)}, occupancies \code{elkocc} (window
+\paragraph{\code{modmain}} (global). Lattice (\code{avec, bvec, omega, omegabz}); \code{elkfermi, scissor}; eigenvalues \code{elkeig(nstates,nkptnr)}, occupancies \code{elkocc} (window
 $W$, non-reduced $\kk$ set); $\kk/\qq$ sets (\code{nkpt, nkptnr, vkl, ivk, ivkik, ivkiknr}, same for
-$\qq$, \code{wqpt}, \code{mapqirrtoq}); $\GG$ vectors (\code{ngrf, ivg, rotg}); state window
+$\qq$, \code{wqpt}); $\GG$ vectors (\code{ngrf, ivg, rotg}); state window
 (\code{nstminrf, nstmaxrf, nstsv, nstates}); frequencies (\code{nw, w} in Ha, \code{wplt} in eV,
-\code{eta}); temperature (\code{T, beta, kb}); symmetries (\code{nsymcrys, vtlsymc, symlatspa,
+\code{eta}); Part 2 inputs (\code{rand_file, rand_eunit, rand_eref, rand_band_offset, eta_rand,
+rand_mem}); symmetries (\code{nsymcrys, vtlsymc, symlatspa,
 symlatspin}); \code{vzzkq}; histogram parameters (\code{kisto, dbin}); flags \code{invers,
 combination}; task list; constants (\code{ha_ev, hbarc_ev, br_ang, kev_ev, pi}).
 The former work arrays \code{eps}, \code{wloss}, \code{totaleps} and the input frequency grid
 were removed.
 
-\paragraph{\code{modrand}} (Part 2), four derived types:
-\begin{itemize}[nosep]
-\item \code{el} (\code{tel}): sampling data --- \code{nob, n1, nktot, nk(3),
-  nkib(nob), fe_shift}; \code{emat} (grid eigenvalues, dimension $n_1\times n_2\times n_3\times$\code{nob})
-  of the sampled bands; random set \code{k(nktot,3), energy, weight, istrand,
-  kocc, Delta}; maps \code{ikmap(nktot,nktot,2)}, \code{igmap(nktot,nktot,ngrf)}.
-\item \code{qgr} (\code{tqgr}): dense $\qq$ grid \code{nfinq, nfinqpt,
-  vfinql, ivfinq, ivfinqiq}, \code{eps}, \code{totaleps}.
-\item \code{inp} (\code{tinp}): \code{nr, irand, iseed, autokp, ef_window,
-  fermi_velocity}.
-\item \code{samp} (\code{tsamp}): Saxon--Woods \code{Pmin, width, skin}.
-\end{itemize}
+\paragraph{\code{m_random}} (Part 2, private data). Random points of the window: \code{nrand},
+\code{krand(3,nrand)} (lattice coordinates in $[0,1)$), \code{erand} (Ha, same zero as ELK, scissor
+applied), \code{frand} (ELK smearing), \code{wrand} (normalised per state), \code{srand} (window
+state index).
 
 \subsection{Routine reference --- Part 1}
 
@@ -539,8 +525,7 @@ were removed.
   or unknown keywords.
 \item[m\_setup: task\_init] Task 0: \code{read_elk_variables}, \code{read_fermi}, reconciliation of
   \code{eta}/\code{scissor} with ELK, \code{read_eigenvalues}, \code{init_maps}, \code{checks}, summary.
-\item[m\_setup: init\_maps] \code{mapqirrtoq} (a crystal symmetry $S$ with $S^T\qq_{\rm irr}\equiv\qq$
-  modulo $\GG$; error if none) and \code{rotg(isym,ig)} = index of $S^T\GG$ (error if the $\GG$ set
+\item[m\_setup: init\_maps] \code{rotg(isym,ig)} = index of $S^T\GG$ (error if the $\GG$ set
   is not closed under the group).
 \item[m\_setup: checks] Warnings for \code{ngridq}$\ne$\code{ngridk}, \code{vkloff}$\ne0$, $\kk$ set $\ne$
   $\qq$ set; error if $\sum_q w_q\neq1$.
@@ -554,12 +539,14 @@ were removed.
 \item[m\_elkio: read\_vzz, read\_epsfile, write\_epsfile] VZZ reader (header and vectors checked
   against \code{VARIABLES.OUT}); $\varepsilon$ block files (ELK \code{_exp.OUT} in Ha or BCSDiel
   \code{EPS/*.dat} in eV; the frequency grid is checked against \code{wrf}).
-\item[m\_response: compute\_epsint] Eq.~(\ref{eq:chi0})--(\ref{eq:eps}) for all $\qq$, $\GG,\Gp$ and $\omega$ in one
-  pass: for each $(\qq,\kk)$ the contributing pairs ($|\Omega\Delta f/N_k|\ge10^{-8}$, as ELK) are gathered
-  and $\tilde\chi^0$ is updated with one \code{zgemm}
-  $[n_G^2\times n_{\rm pair}]\cdot[n_{\rm pair}\times n_\omega]$. A non-finite VZZ value in a
-  contributing pair is an error (the NaN at $\qq=0$, $i=j$ never contributes). Computed once and kept in
-  memory.
+\item[m\_response: compute\_epsint, epsint\_q] Eq.~(\ref{eq:chi0})--(\ref{eq:eps}), one $\qq$ at a time:
+  \code{grid_weights} gives the pair weights $z(\omega,c)$ of the columns $c=(i,j,\kk)$ (active if
+  $|\Omega\Delta f/N_k|\ge10^{-8}$, as ELK); \code{epsint_q} (shared with Part 2) reads VZZ of that $\qq$,
+  compacts the active columns and does one \code{zgemm}
+  $[n_G^2\times n_{\rm col}]\cdot[n_{\rm col}\times n_\omega]$. A non-finite VZZ value in an active column is an
+  error, except in the $\GG=0$ row and column at $\qq=0$ for pairs with $\epsilon_i=\epsilon_j$ (set to zero,
+  see Section~\ref{sec:part2}). At $\qq=0$ \code{epsint_q0} applies \code{q0_int} with the weights
+  divided by $\epsilon_{ij}$. Computed once and kept in memory.
 \item[m\_response: task drivers] \code{task_eps00_gamma}, \code{task_eps00_q},
   \code{task_eps_gg[_file]}, \code{task_eps_gg1[_file]}, \code{task_combine} are views of the stored
   $\varepsilon^{\rm int}$ (or of the files), plus inversion (\code{inv_lfe}) and output.
@@ -570,46 +557,25 @@ were removed.
   $k_{\max}=$\code{kisto} (or the largest $|\qq+\GG|$); points above \code{kisto} are dropped
   and the number of empty bins is printed.
 \item[m\_utils] \code{errstop}, \code{warning}, \code{gname} (\code{3I0}), \code{findkpt}, \code{r3frac}
-  (ELK copies), \code{fermi} $f(e)=2/(1+e^{(e-E_F)/\code{smear}})$ (Part 2), \code{inv_lfe}
+  (ELK copies), \code{sdelta} and \code{stheta} (ELK smearing functions), \code{inv_lfe}
   (\code{zgetrf}+\code{zgetri}).
 \end{description}
 
 \subsection{Routine reference --- Part 2}
 
 \begin{description}[style=nextline,leftmargin=1.5em,font=\ttfamily\bfseries]
-\item[montecarlo] Selects the sampled bands (\code{n1..n1+nob-1}, ELK indices, mapped to the window
-  index of \code{elkeig}), fills \texttt{el\%emat} via \code{ivk}, reads the gap, shifts energies by
-  $E_F+\code{fe_shift}$, adjusts the Saxon--Woods width, sets \code{nfinq=30},
-  calls \code{set_mesh_and_el} and \code{grid}.
-\item[set\_mesh\_and\_el] Seeds the RNG; for each band: \code{fft_interpolation},
-  \code{random_kp}; writes \code{kp_random.dat} (lattice), \code{kp_random_cart.dat},
-  \code{fv_random.dat} (velocities); occupations via \code{fermi}; diagnostic
-  files \code{el_bands.dat}, \code{el_full_eig.dat}, \code{random_bands.dat},
-  \code{sampling_dist.dat}. Contains \code{set_nkib}, \code{write_bands_r4},
-  \code{random_bands}.
-\item[fft\_interpolation] Forward FFT of \code{emat(:,:,:,ib)} (single precision,
-  routine \code{cft} by Singleton 1968 via \code{fft3d}), zero padding to
-  \code{nr}, backward FFT; optional $\mathbf R$-weighted transform for the
-  band velocity; writes \code{FFT_bands.dat} (append).
-\item[random\_kp, get\_eneofk, Prbl\_model] Rejection sampling (up to $10^8$
-  trials), inverse-distance interpolation on the \code{nr} grid, Saxon--Woods
-  function.
-\item[read\_rand] Reads \code{kp_random.dat}; optional reading of a many-body gap
-  file (\code{MBgap}, hard-wired \code{.false.}); occupations; calls \code{grid}.
-\item[grid] For every pair $(n,m)$: $\qq=\kk_m-\kk_n$ rounded to the ELK
-  $\qq$ grid, irreducible index and symmetry $S$ (via \code{findkpt}),
-  $S^T\kk_n$ rounded to the ELK $\kk$ grid (non-reduced index), rotated
-  $\GG$ list $\to$ \code{ikmap}, \code{igmap}. Builds the dense grid \code{qgr}.
-\item[eps\_gg\_rand, eps\_gg1\_rand] Eq.~(\ref{eq:chi0mc}) (without $N_q$),
-  diagonal or full in $\GG$; the full version inverts, symmetrises and histograms.
-\item[eps\_gg\_file\_rand, eps\_gg1\_file\_rand] Same from files.
-\item[symmetrization] Average of \texttt{qgr\%totaleps} over the crystal group on the dense grid.
-\item[istogram\_rand] Histogram on the dense grid.
-\item[combine\_rand] ELK $\varepsilon^{\rm ext}$ unfolded to the full $\qq$ grid
-  (\code{abz}), interpolated on the dense grid (\code{interpolation}), added to
-  the random $\varepsilon^{\rm int}$, inverted, symmetrised, histogrammed.
-\item[interpolation] Inverse-distance interpolation of $\varepsilon$ from the
-  ELK $\qq$ grid to the dense grid.
+\item[m\_random: task\_read\_random] Task 12. Checks the grids (\code{ngridq}$=$\code{ngridk},
+  \code{vkloff}$=0$, same irreducible $\kk$ and $\qq$ sets); reads \code{rand_file}; keeps the points
+  whose state (band $+$ \code{rand_band_offset}) is in the window; converts the energies
+  (\code{rand_eunit}, \code{rand_eref}); occupancies with ELK's \code{stheta}; scissor; weights
+  renormalised per state (warning if they did not sum to 1); error if a window state has no
+  points.
+\item[m\_random: task\_epsint\_random] Task 13. Tables full-grid $\qq\to(\qq_{\rm irr},S)$ (\code{findkpt}) and
+  star sizes $m_q$; nearest grid point of $S^T\kk_n$ for all $S$ and $n$; then, per block of $\qq$
+  (\code{rand_mem}), \code{accumulate} and \code{epsint_q}; $\qq=0$ head and wings via \code{epsint_q0}
+  with \code{eta_rand}.
+\item[m\_random: accumulate] The pair loop of Eq.~(\ref{eq:chi0mc}). OpenMP: every thread scans all pairs and
+  accumulates only the columns $(\qq,c)$ it owns (hash of the column), so no atomic updates are needed.
 \end{description}
 
 \subsection{Output file formats}
@@ -629,9 +595,10 @@ were removed.
   as $3\times3$ head and Cartesian wings. Layouts in the headers of \code{putpmatq0.f90}, \code{putepsq0.f90}.
 \item \code{plasma.dat} ($\qq=0$, \code{q0mode 1}): $\omega_p^2$ tensor (degenerate subspace and $p_{ii}$ only) and
   $\omega_p(\hat\qq)$; \code{drude.dat} (if \code{drude}): $\omega$ [eV], Re, Im of $\varepsilon_D$.
-\item \code{kp_random.dat}: header \texttt{\# nktot 1}, then $k_1,k_2,k_3$
-  (lattice), $\xi$ (Ha, relative to $E_F+\code{fe_shift}$), weight, band index
-  (1..\code{nob}). \emph{This is the interface for the SC-DFT code.}
+\item \code{kp_random.dat} (\code{rand_file}, read by task 12): header \texttt{\# N ...}, then one line per point:
+  $k_1,k_2,k_3$ (lattice coordinates of the ELK reciprocal basis, any cell), energy (\code{rand_eunit},
+  \code{rand_eref}), weight, band (ELK state $-$ \code{rand_band_offset}). This is the format written by the
+  SC-DFT code (e.g.\ \code{Nb/kp_random.dat}: Ry, relative to $E_F$, bands from 1).
 \end{itemize}
 File names use the format \code{3I0} for $\GG$, e.g.\ $\GG=(1,-1,0)\to$
 \code{1-10}; this is ambiguous if a component has two digits (e.g.\
@@ -648,6 +615,9 @@ It uses fields that do not exist (\texttt{el\%npoints}, \texttt{el\%ekf},
 (\code{bring2gammac}, \code{bring2ucII}, \code{vect2grid}), indexes
 \code{istrand} with an energy (\texttt{el\%istrand(eip)}) and reads \code{ig,jg}
 uninitialised. It is a sketch to be rewritten on top of a validated Part 2.
+Its coherence factors are those of BCS case II, $(uu'+vv')^2$ and $(uv'-vu')^2$, with $|\Delta|$; the
+density response (case I) has $(uu'-vv')^2$ and $(uv'+vu')^2$ with the signed $\Delta$. Both will be
+available (input switch, case I by default). The file was removed in December 2026 (git history).
 
 %=====================================================================
 \section{Findings from the code review}
@@ -938,9 +908,50 @@ Two points to remember:
 Fixed: the histogram created an always-empty last bin when \code{kisto} was a multiple of \code{dbin}; now
 \code{nbin}$=\lceil$\code{kisto/dbin}$\rceil$.
 
+\subsection{Part 2 rewritten: random points with grid matrix elements (December 2026)}
+\label{sec:part2}
+The window states are given as random points $(\kk_n,\epsilon_n,w_n,{\rm band})$ in \code{rand_file}
+(task 12): from the SC-DFT code for superconductors, from BCSDiel's own sampling for gapped materials
+(next phase). Task 13 evaluates Eq.~(\ref{eq:chi0mc}): the pairs are assigned to the nearest grid $\qq$,
+rotated into the irreducible $\qq$ with the whole pair, and summed into the scalar weights $z$ of the
+grid columns $(\kk,i,j)$; $\varepsilon^{\rm int}$ is then the Part 1 matrix product, and tasks 2--10 work
+unchanged on it. Consequences:
+\begin{itemize}[nosep]
+\item the cost of the random points is the scalar pair loop, $O(N_{\rm pairs}n_\omega)$, OpenMP, without
+  pair maps; the matrix product, the memory of $\varepsilon$ and the $\varepsilon^{\rm ext}$ combination are those of Part 1;
+\item no rotation of $\GG$ and no non-symmorphic phases (the pair, not $\varepsilon$, is rotated), no dense
+  $\qq$ grid and no interpolation of $\varepsilon^{\rm ext}$: the random part lives on the ELK $\qq$ grid;
+\item random points on the grid reproduce Part 1 exactly, a built-in check of normalisation, folding and indices.
+\end{itemize}
+Validation (\code{tests/Si_444_elk11}, \code{tests/Si_444/validate}):
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+Test & Compared with & Max.\ rel.\ difference \\
+\midrule
+grid points as random file, shuffled and shifted by lattice vectors (\code{mkrand_grid.py}) & Part 1, \code{q0mode 1} & $1\times10^{-15}$ ($\varepsilon$, loss, histogram) \\
+same, every $\kk$ displaced by up to $0.1/N$ per component & Part 1 & same \\
+same, \code{q0mode 0}; bare Coulomb & Part 1 & $1.3\times10^{-12}$ (per-file maximum of \code{eps_gg1}) \\
+240 random points, random weights and energies, Ry, offset 2, $\eta_{\rm r}\neq\eta$, $\hat\qq=(1,2,3)$ & independent Python (\code{validate_part2.py}) & $2\times10^{-15}$, all $\qq$, $\GG,\Gp$, $\omega$, head and wings \\
+Si $10^3$, 89 $\GG$, 400 $\omega$, grid points (4000 points, $8\times10^6$ pairs) & Part 1 & $2\times10^{-11}$ (10-digit $E_F$ of \code{EFERMI.OUT}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+Timing (Si $10^3$, 14 threads): 72~s and 9.7~GB for tasks 0--13 and 2--10, against 67~s and 4.9~GB for Part 1
+(the weights $z$ of all 47 $\qq$-points, 4.8~GB, are kept at once; \code{rand_mem} limits them).
+The occupancies of the random points use $E_F$: BCSDiel now takes the 14-digit \code{efermi} of
+\code{VARIABLES.OUT} when present (ELK restarts write only the 10-digit \code{EFERMI.OUT} value).
+
 \subsection{Part 2 (random sampling)}
+\emph{Status (December 2026): superseded.} The code these issues refer to was removed and Part 2 rewritten
+(Section~\ref{sec:part2}): P2-1 (the normalisation is Eq.~(\ref{eq:chi0mc}), exact on the grid), P2-2/P2-3
+(energy reference and band convention are inputs), P2-4/P2-5/P2-7 (the pair is rotated, no $\GG$
+rotation), P2-6 (no interpolation of $\varepsilon^{\rm ext}$: the random part lives on the ELK $\qq$ grid) and
+P2-9 (no pair maps; the cut is the Part 1 one) no longer apply. P2-8 (nearest-grid matrix elements) is
+the method's approximation. P2-10/P2-11 (FFT interpolation, velocities) are addressed by the new sampling
+(next phase).
 \begin{longtable}{p{1.0cm}p{0.6cm}p{13.0cm}}
-\caption{Part 2 issues.}\label{tab:p2}\\
+\caption{Part 2 issues of the former code.}\label{tab:p2}\\
 \toprule
 ID & Sev. & Description \\
 \midrule
@@ -999,10 +1010,10 @@ script with 14 tests (Section~\ref{sec:valid}). Remaining: the $\qq=0$ wings (P1
 together with storing $\mathbf p_{ij}$ for Part 2.
 
 \subsection{Part 2}
-Fix P2-1 to P2-6; define the \code{kp_random.dat} interface (and a gap file)
-for the SC-DFT eigenvalues; store $\mathbf p_{ij}$ for the $\qq=0$ cell; replace nearest-grid matrix
-elements by an interpolation; validate the random estimator against the grid result in the
-limit of uniform sampling ($P_{\min}=1$) and with the original grid eigenvalues; then add the BCS
-coherence factors.
+Phase 1 (done, Section~\ref{sec:part2}): estimator Eq.~(\ref{eq:chi0mc}), \code{rand_file} interface, $\qq=0$
+head and wings, validation. Next: sampling for gapped materials (Fourier interpolation in double precision,
+optionally from a denser ELK eigenvalue grid, Saxon--Woods importance sampling, task 11); then the BCS kernel
+(gap file, temperature, four quasiparticle branches, coherence factors of case I or II) and the Nb test
+with the SC-DFT output.
 
 \end{document}
