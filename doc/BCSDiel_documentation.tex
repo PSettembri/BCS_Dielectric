@@ -172,35 +172,38 @@ external part is a smooth background.
 \subsection{Monte-Carlo sampling of the internal bands (Part 2)}
 \label{sec:mc-theory}
 
-\paragraph{Sampling distribution (former task 11, to be rewritten).}
-For each internal band $b$, random points $\kk_n$ are drawn uniformly in the
-unit cube of lattice coordinates and accepted with probability
-$P(\xi_{b\kk})$, $\xi=\epsilon-E_F-\code{fe_shift}$, with the Saxon--Woods profile
+\paragraph{Band interpolation (task 11).}
+The eigenvalues of each window state on a full grid $N_1\times N_2\times N_3$ (the ELK grid, or a denser
+eigenvalue-only ELK run in \code{eig_dir}) are Fourier interpolated in double precision:
+\begin{equation}
+\epsilon(\kk)=\sum_{\mathbf R}c_{\mathbf R}\,e^{2\pi i\kk\cdot\mathbf R},\qquad
+c_{\mathbf R}=\frac1N\sum_{\kk\in{\rm grid}}\epsilon(\kk)\,e^{-2\pi i\kk\cdot\mathbf R},
+\end{equation}
+with $\mathbf R$ (integer lattice coordinates) in the Wigner--Seitz cell of the $N_1\times N_2\times N_3$
+supercell; an $\mathbf R$ on the cell boundary is shared equally among its equivalent images
+$\mathbf R+N\mathbf L$ (this replaces the asymmetric Nyquist term of the former FFT, P2-10). The interpolation
+is exact at the grid points and, among the trigonometric interpolants, uses the shortest $\mathbf R$.
+It is evaluated directly at each random $\kk$ (no padding to an \code{nr} grid, no inverse-distance
+weighting). Bands are sorted by energy, so a crossing with a state outside the window, or inside it,
+is a kink that a smooth interpolation cannot follow: the error is largest there (Section~\ref{sec:part2}).
+
+\paragraph{Sampling distribution (task 11).}
+For each window state, $\kk_n$ is drawn uniformly in $[0,1)^3$ and accepted with probability
+$P(\xi)$, $\xi=\epsilon(\kk_n)-E_F$ (interpolated, before the scissor), with the Saxon--Woods profile
 \begin{equation}
 P(\xi)=P_{\min}+(1-P_{\min})\,\frac{1+e^{-w/s}}{1+e^{(|\xi|-w)/s}},
 \qquad P(0)=1,\; P(\pm\infty)=P_{\min},
 \label{eq:sw}
 \end{equation}
-with $w=$\code{width}, $s=$\code{skin}, $P_{\min}=$\code{pmin}.
-If $w<E_{\rm gap}$ it is reset to $2E_{\rm gap}$.
+with $w=$\code{rand_width}, $s=$\code{rand_skin}, $P_{\min}=$\code{rand_pmin} (Ha).
+If $w$ is smaller than the gap of the window it is raised to twice the gap.
 Each accepted point gets the importance weight $w_n=1/P(\xi_n)$, normalised
 so that $\sum_{n\in b} w_n=1$. Then for any smooth $F$
 \begin{equation}
 \frac{1}{V_{\rm BZ}}\int_{\rm BZ}\!d\kk\,F(\kk)\;\simeq\;\sum_{n\in b} w_n F(\kk_n)
 \end{equation}
-(self-normalised importance sampling). The number of points per band
-$N_b$ is either read (\code{nkib}) or set by \code{set_nkib}:
-$N_b\propto(\bar e_b+\code{ef_window})^{-1/2}$, with
-$\bar e_b=\tfrac12(\min_{\kk}|\xi_{b\kk}|+\max_{\kk}|\xi_{b\kk}|)$, and
-$\sum_b N_b=\code{nktot}$.
-
-\paragraph{Band interpolation.}
-The eigenvalues of band $b$ on the ELK grid ($n_1\times n_2\times n_3$) are
-Fourier transformed, zero-padded to an \code{nr} grid
-(default $120^3$) and transformed back (FFT/Wannier-like interpolation,
-exact for a band that is a trigonometric polynomial of range
-$<n_i/2$ lattice vectors). The energy at a random $\kk$ is then obtained by
-inverse-distance weighting of the 8 corners of the enclosing \code{nr}-cell.
+(self-normalised importance sampling). Every state gets \code{rand_npts} points; the random numbers come from
+the Fortran generator seeded with \code{rand_seed} and do not depend on the number of threads.
 
 \paragraph{Estimator for $\chi^0$ with grid matrix elements (task 13).}
 With the weights normalised per band, $\sum_{n\in b}w_n F(\kk_n)$ estimates the Brillouin-zone
@@ -232,7 +235,8 @@ $|\Omega(f_n-f_m)/N_k|<10^{-8}$ are skipped, the Part 1 cut.
 
 At $\qq=0$ (\code{q0mode 1}) the head and wings use $z^0_{\kk ij}$, the same sum with an extra $1/(\epsilon_n-\epsilon_m)$,
 over the pairs of \emph{different} states of the $\qq=0$ cell
-(Section~\ref{sec:q0}); same-state pairs at different $\kk$ of that cell are the intraband part
+(Section~\ref{sec:q0}), with the grid point of $S^T\kk_{\min(n,m)}$ for both orderings, so that the
+$1/(\omega+i\eta)$ of the head cancels pairwise as on the grid; same-state pairs at different $\kk$ of that cell are the intraband part
 (Drude term, computed from the grid). Their $\GG=0$ row and column of VZZ, $|\mathbf p|^2/\epsilon_{ij}^2$
 with $\epsilon_{ij}=0$, is not finite and is set to zero (replaced by the head and wings with \code{q0mode 1}).
 
@@ -399,6 +403,11 @@ Keyword & Default & Meaning \\
 \code{rand_band_offset} & 0 & ELK state index $=$ band of \code{rand_file} $+$ offset; points outside the window are skipped \\
 \code{eta_rand} & $\eta$ & broadening of the random part (Ha) \\
 \code{rand_mem} & 16 & memory (GB) for the pair weights $z$ of a block of $\qq$-points; more blocks mean more passes over the pairs \\
+\code{rand_npts} & 2000 & task 11: accepted points per window state \\
+\code{rand_pmin}, \code{rand_width}, \code{rand_skin} & 0.01, 0.002, 0.02 & task 11: Saxon--Woods parameters (Ha), Eq.~(\ref{eq:sw}); the width is raised to twice the gap if smaller \\
+\code{rand_seed} & 1 & task 11: seed of the random numbers \\
+\code{eig_dir} & none & task 11: directory of a denser ELK eigenvalue-only run (\code{VARIABLES.OUT}, \code{EVALSV.OUT}, same lattice, \code{vkloff} 0) whose eigenvalues, relative to its $E_F$, are interpolated instead of the main grid's \\
+\code{rand_checkgrid} & 0 0 0 & task 11: if set, the interpolated bands on this grid are written to \code{interp_grid.dat} \\
 \bottomrule
 \end{longtable}
 
@@ -420,6 +429,7 @@ Task & Routine & Action \\
 9 & \code{task_eps_gg1_file} & same as 8 from \code{EPS/eps_gg1_*.dat} \\
 10 & \code{task_combine} & Eq.~(\ref{eq:split}) with ELK $\varepsilon^{\rm ext}$ and $\varepsilon^{\rm int}$ (in memory, or from \code{EPS/eps_gg1_*.dat}), inversion, \code{epsgg_total_frominverse.dat}, LFE histogram \\
 \midrule
+11 & \code{task_sample} & gapped materials: Fourier interpolation of the window bands, Saxon--Woods sampling; writes \code{rand_file} (Ha, relative to $E_F$, band = ELK state) and keeps the points (task 12 not needed) \\
 12 & \code{task_read_random} & read \code{rand_file}: window points, units, offset, occupancies, weights renormalised per state \\
 13 & \code{task_epsint_random} & $\varepsilon^{\rm int}$ from the random points, Eq.~(\ref{eq:chi0mc}) (needs tasks 1 and 12); tasks 2--10 then use it instead of the grid $\varepsilon^{\rm int}$ \\
 \bottomrule
@@ -429,7 +439,8 @@ Typical sequences:
 \code{0 1 2 3 7} (grid check),
 \code{0 1 7 10} with \code{combination=.true.} (grid, internal+external; the test \code{tests/Si_444} runs \code{0 1 2 3 4 7 10}),
 \code{0 9 10} (recombine from saved files),
-\code{0 1 12 13 2 3 4 8 10} with \code{combination=.true.} (random points: the same outputs as Part 1).
+\code{0 1 12 13 2 3 4 8 10} with \code{combination=.true.} (random points: the same outputs as Part 1);
+\code{0 1 11 13 2 3 4 8 10} (gapped material: sampling and $\varepsilon$ in one run).
 
 %=====================================================================
 \section{Code structure}
@@ -464,7 +475,7 @@ Typical sequences:
 \node[res] (iso) at (-3.5,-8.2) {histogram $\to$\\ eps\_iso\_lfe.dat};
 \draw[->] (comb) -- (iso);
 % part 2
-\node[rout] (mc) at (3.5,-4.9) {task 12: read\_random\\ (rand\_file: k, e, w, band)};
+\node[rout] (mc) at (3.5,-4.9) {task 11: interpolation + sampling, or\\ task 12: read\_random (rand\_file)};
 \draw[->] (t0) -- (mc);
 \node[rout] (gr) at (3.5,-6.4) {task 13: pairs (k$_n$,k$_m$) $\to$ (q$_{\rm irr}$, S$^T$k$_n$, i, j)\\ weights z, then the Part 1 zgemm};
 \draw[->] (mc) -- (gr);
@@ -570,6 +581,16 @@ state index).
   (\code{rand_eunit}, \code{rand_eref}); occupancies with ELK's \code{stheta}; scissor; weights
   renormalised per state (warning if they did not sum to 1); error if a window state has no
   points.
+\item[m\_random: task\_sample, fourier\_setup, interp\_e] Task 11. Eigenvalues of the window on the full grid
+  (\code{elkeig0}, before the scissor, or \code{read_eig_grid} of \code{eig_dir}); coefficients $c_{\mathbf R}$
+  by one discrete transform per axis; Wigner--Seitz $\mathbf R$ set (images $\mathbf R+N\mathbf L$,
+  $\mathbf L\in[-2,2]^3$); the exactness at the grid points is checked and printed. Rejection sampling in
+  batches (energies of a batch evaluated with OpenMP), weights $1/P$ normalised per state; writes
+  \code{rand_file} and calls \code{set_points}.
+\item[m\_elkio: read\_eig\_grid] Eigenvalues of the window states on the full grid of another ELK run (\code{eig_dir}),
+  relative to its $E_F$; lattice, \code{vkloff} and file sizes checked.
+\item[m\_elkio: check\_multiplets] Warning if a state just outside the window is degenerate with the first or last
+  window state at some $\kk$ (the window splits a multiplet).
 \item[m\_random: task\_epsint\_random] Task 13. Tables full-grid $\qq\to(\qq_{\rm irr},S)$ (\code{findkpt}) and
   star sizes $m_q$; nearest grid point of $S^T\kk_n$ for all $S$ and $n$; then, per block of $\qq$
   (\code{rand_mem}), \code{accumulate} and \code{epsint_q}; $\qq=0$ head and wings via \code{epsint_q0}
@@ -942,6 +963,28 @@ Timing (Si $10^3$, 14 threads): 72~s and 9.7~GB for tasks 0--13 and 2--10, again
 The occupancies of the random points use $E_F$: BCSDiel now takes the 14-digit \code{efermi} of
 \code{VARIABLES.OUT} when present (ELK restarts write only the 10-digit \code{EFERMI.OUT} value).
 
+\paragraph{Sampling for gapped materials (task 11), Si.}
+\begin{itemize}[nosep]
+\item The interpolation is exact at the grid points ($3\times10^{-16}$ Ha from $4^3$, $2\times10^{-15}$ from $10^3$).
+\item Bands interpolated from the $4^3$ grid and compared with ELK $10^3$: rms 0.01--0.026 Ha, and the gap closes.
+  A $4^3$ grid is too coarse for the sorted bands (the VBM cusp at $\Gamma$, crossings).
+\item Bands interpolated from $10^3$ (\code{eig_dir}) and compared with ELK $4^3$ at its points, which lie mid-cell on the $10^3$ grid:
+  rms 2--3 mHa for states 3--5, partly the different self-consistent density of the two runs.
+  State 6 has rms 13 mHa, because it crosses state 7: sorted bands have kinks there.
+\item Physics check: Im$\,\varepsilon^{\rm int}_{00}(\qq\to0,\omega)$, window 3--6, $\eta=0.005$ Ha, against Part 1 on $10^3$
+  (\code{tests/Si_444_elk11/plots/part2_cmp.png}).
+  \begin{itemize}[nosep]
+  \item Part 1 on $4^3$: rms difference 15.9, static $\varepsilon=23.2$ (reference 12.9).
+  \item Random points with $4^3$ matrix elements and energies from $4^3$: rms 10.7, static 21.8.
+  \item The same with energies from $10^3$: rms 4.5, static 14.8.
+  \end{itemize}
+  Better band energies are therefore the main gain. The remaining smoothing of the $E_1$/$E_2$ structure comes
+  from the $\qq=0$ cell of the $4^3$ grid, where pairs up to 1/8 of the zone apart count as vertical transitions.
+\item In the $\qq=0$ cell, the orderings $(n,m)$ and $(m,n)$ must use the grid point of the same member of the pair.
+  Otherwise their $1/(\omega+i\eta)$ head terms, with $\mathbf p$ at two different grid points, do not cancel,
+  and Im$\,\varepsilon(\omega\to0)\neq0$ (it was $-1.0$ before this rule).
+\end{itemize}
+
 \subsection{Part 2 (random sampling)}
 \emph{Status (December 2026): superseded.} The code these issues refer to was removed and Part 2 rewritten
 (Section~\ref{sec:part2}): P2-1 (the normalisation is Eq.~(\ref{eq:chi0mc}), exact on the grid), P2-2/P2-3
@@ -1010,9 +1053,8 @@ script with 14 tests (Section~\ref{sec:valid}). Remaining: the $\qq=0$ wings (P1
 together with storing $\mathbf p_{ij}$ for Part 2.
 
 \subsection{Part 2}
-Phase 1 (done, Section~\ref{sec:part2}): estimator Eq.~(\ref{eq:chi0mc}), \code{rand_file} interface, $\qq=0$
-head and wings, validation. Next: sampling for gapped materials (Fourier interpolation in double precision,
-optionally from a denser ELK eigenvalue grid, Saxon--Woods importance sampling, task 11); then the BCS kernel
+Done (Section~\ref{sec:part2}): estimator Eq.~(\ref{eq:chi0mc}), \code{rand_file} interface, $\qq=0$
+head and wings, sampling for gapped materials (task 11), validation. Next: the BCS kernel
 (gap file, temperature, four quasiparticle branches, coherence factors of case I or II) and the Nb test
 with the SC-DFT output.
 
