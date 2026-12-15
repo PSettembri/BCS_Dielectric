@@ -1,0 +1,47 @@
+
+! Lattice vector optimisation of the hypothetical material fcc flerovium.
+
+! The 'fspecies' block automatically generates a species file for Z = 114
+! complete with an empirical estimation of the nuclear mass.
+
+tasks
+  2   ! structural optimisation
+
+! fractional species file generation for Z = 114
+fspecies
+ -114.0 'Fl'
+
+! high-quality calculation
+highq
+ .true.
+
+! no conduction band local-orbitals
+lorbcnd
+ .false.
+
+! use LAPW instead of APW+l.o.
+nxoapwlo
+  1
+
+! optimise the lattice parameters
+latvopt
+  1
+
+! no optimisation of atomic positions
+atpopt
+  0
+
+avec
+  1.0  1.0  0.0
+  1.0  0.0  1.0
+  0.0  1.0  1.0
+
+scale
+  4.0
+
+atoms
+  1                                   : nspecies
+  'Fl.in'                             : spfname
+  1                                   : natoms
+  0.0  0.0  0.0    0.0  0.0  0.0      : atposl, bfcmt
+
