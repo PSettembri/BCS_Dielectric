@@ -1,172 +1,125 @@
-        module modmain
-        implicit none
+!----------------------------------------------------------------------
+! modmain: global data shared by Part 1 (grid) and Part 2 (random).
+! Energies in Hartree, lengths in Bohr, lattice coordinates as in ELK.
+!----------------------------------------------------------------------
+module modmain
+implicit none
 
-        ! General variables
-        ! starting time
-        real (4) tstart
-        ! ending time
-        real (4) tend
+!------------------------- timing
+real(8) tstart,tend
 
-        ! Lattice parameters
-        ! lattice vectors from ELK (atomic units) first index is the
-        ! coordinate x,y,z , second index is vector index a1,a2,a3
-        real (8) avec(3,3)
-        ! reciprocal lattice vectors from ELK (atomic units)
-        real(8) bvec(3,3)
-        ! unit cell volume
-        real(8) omega
-        ! Brillouin zone volume
-        real(8) omegabz
-        ! Fermi energy of ELK
-        real(8) elkfermi
-        ! ELK gap estimate
-        real(8) elkgap
-        ! Fermi-Dirac smearing
-        real(8) smear
-        ! Eigenvalues from ELK
-        real (8), allocatable :: elkeig(:,:)
-        ! Occupancies from ELK
-        real (8), allocatable :: elkocc(:,:)
-        ! Scissor operator
-        real (8) :: scissor
+!------------------------- lattice (from VARIABLES.OUT)
+! lattice vectors avec(:,i) = a_i, reciprocal vectors bvec(:,i) = b_i
+real(8) avec(3,3),bvec(3,3)
+! unit-cell and Brillouin-zone volumes
+real(8) omega,omegabz
 
-        ! K & Q points
-        ! number of irreducible k-points
-        integer nkpt
-        ! number of reducible k-points
-        integer nkptnr
-        ! vector in lattice coordinates of reducible k-points
-        real(8), allocatable :: vkl(:,:)
-        ! number of irreducible q points
-        integer nqpt 
-        ! number of reducible q-points
-        integer nqptnr        
-        ! vector in lattice coordinates of reducible k-points
-        real(8), allocatable :: vql(:,:)
-        ! mapping from qirr to q 
-        integer, allocatable :: mapqirrtoq(:)
+!------------------------- ELK ground state
+! Fermi energy (EFERMI.OUT), gap estimate (GAP.OUT, Part 2)
+real(8) elkfermi,elkgap
+! scissor shift used by ELK (VARIABLES.OUT)
+real(8) scissor
+! Fermi-Dirac smearing for Part 2 occupations (input.in)
+real(8) smear
+! eigenvalues and occupancies of the window states, non-reduced k index:
+! elkeig(ist,ik), ist = 1..nstates (ELK state ist+nstminrf-1), ik = 1..nkptnr
+real(8), allocatable :: elkeig(:,:),elkocc(:,:)
 
+!------------------------- k- and q-point sets (ELK genppts ordering:
+! the nkpt irreducible points first, the reducible ones after)
+integer ngridk(3),ngridq(3)
+real(8) vkloff(3)
+integer nkpt,nkptnr
+integer nqpt,nqptnr
+! lattice coordinates; vql are mapped to the first Brillouin zone
+real(8), allocatable :: vkl(:,:),vql(:,:)
+! weights of the irreducible q-points (sum = 1)
+real(8), allocatable :: wqpt(:)
+! integer grid coordinates of each point
+integer, allocatable :: ivk(:,:),ivq(:,:)
+! grid coordinates -> reduced / non-reduced index
+integer, allocatable :: ivkik(:,:,:),ivkiknr(:,:,:)
+integer, allocatable :: ivqiq(:,:,:),ivqiqnr(:,:,:)
+! symmetry taking the irreducible q to the full-grid q (Part 2)
+integer, allocatable :: mapqirrtoq(:)
+! any vector with length less than epslat is considered zero
+real(8) epslat
 
-        ! Response function parameters
-        
-        ! G vectors
-        ! |G| cut-off for response functions
-        real(8) gmaxrf
-        ! number of G-vectors for response functions
-        integer ngrf
-        ! G vectors
-        integer, allocatable :: ivg(:,:) 
-        ! Map of rotated G vector according to symmetries
-        integer, allocatable :: rotg(:,:)
+!------------------------- G-vectors
+real(8) gmaxrf
+integer ngrf
+integer, allocatable :: ivg(:,:)
+! rotg(isym,ig): index of S^T G (G transforms like k)
+integer, allocatable :: rotg(:,:)
 
-        ! States
-        ! minimum state index considered for response functions
-        integer nstminrf
-        ! maximum state index considered for response functions
-        integer nstmaxrf
-        ! total number of states used in ELK calculation
-        integer nstsv
-        ! number of considered states
-        integer nstates
-        
-        ! Frequencies
-        ! minimal frequency computed for response functions
-        real (8) wminrf 
-        ! maximal frequency computed for response functions
-        real (8) wmaxrf
-        ! step between different frequencies considered
-        real (8) dwrf
-        ! number of frequencies considered
-        integer nw
-        ! array of frequencies w
-        real (8), allocatable :: w(:)
-        ! array of frequencies w in eV
-        real (8), allocatable :: wplt(:)
-        ! complex smearing of the response function
-        real (8) eta
-        ! Temperature, used for response Fermi functions, Ideally should be consistent with Delta(T)
-        real (8) T,beta,kb
-        ! other useful parameters
-        real(8) small,small2,big
-        ! Parameters
-        parameter ( kb    = 6.3337008d-6          )  ! Ry/K
-        parameter ( small = 5d-15                 )
-        parameter ( small2 = 1d-12                )
-        parameter ( big   = 60d0                  )
+!------------------------- states
+! window of states [nstminrf,nstmaxrf] used for VZZ, nstates = its size
+integer nstminrf,nstmaxrf,nstsv,nstates
 
+!------------------------- frequencies (taken from ELK wrf)
+integer nw
+! w in Hartree, wplt in eV
+real(8), allocatable :: w(:),wplt(:)
+! broadening (ELK swidth unless overridden in input.in)
+real(8) eta
 
-        !Symmetries
-        ! Total number of crystal symmetries
-        integer nsymcrys
-        ! Traslation vector of each symmetry operation
-        real (8), allocatable :: vtlsymc(:,:)
-        ! Spacial rotation of each symmetry operation
-        integer, allocatable :: symlatspa(:,:,:)
-        ! Global spin rotation of each symmetry operation
-        integer, allocatable :: symlatspin(:,:,:)
-        ! K-point grid sizes
-        integer ngridk(3)
-        ! Q-point grid sizes
-        integer ngridq(3)
-        ! K-point grid offset
-        real(8) vkloff(3)
-        ! any vector with length less than epslat is considered zero
-        real(8) epslat
-        ! locations of k-points on integer grid
-        integer, allocatable :: ivk(:,:)
-        ! locations of q-points on integer grid
-        integer, allocatable :: ivq(:,:)        
-        ! map from integer grid to reducible k-point index
-        integer, allocatable :: ivkik(:,:,:)
-        ! map from integer grid to reducible q-point index
-        integer, allocatable :: ivqiq(:,:,:)
-        ! map from integer grid to non-reduced k-point index
-        integer, allocatable :: ivkiknr(:,:,:)
-        ! map from integer grid to non-reduced q-point index
-        integer, allocatable :: ivqiqnr(:,:,:)
+!------------------------- Part 2 temperature
+real(8) T,beta
+real(8), parameter :: kb=6.3337008d-6   ! Ry/K (see doc issue P2-13)
+real(8), parameter :: small=5d-15,small2=1d-12,big=60d0
 
-        ! vzz matrix elements
-        complex(8), allocatable :: vzzkq(:,:,:,:,:,:)
-        ! complex dielectric function 
-        complex(8), allocatable :: eps(:,:)
-        ! loss function 
-        real (8), allocatable :: wloss(:,:)
-        ! full epsgg(w,q) for istrogram loss function
-        complex(8), allocatable :: totaleps(:,:,:)
-        ! Istogram maximum k value
-        real (8) kisto
-        ! Spacing of k in loss function istogram
-        real (8) dbin
-        ! Logical for naming output files
-        logical :: invers
-        ! Logical if the elk and code epsilon are combined
-        logical :: combination
+!------------------------- crystal symmetries (lattice coordinates)
+integer nsymcrys
+real(8), allocatable :: vtlsymc(:,:)
+integer, allocatable :: symlatspa(:,:,:),symlatspin(:,:,:)
 
-        ! Tasks management
-        ! maximum number of tasks
-        integer, parameter :: maxtasks=40
-        ! number of tasks
-        integer ntasks
-        ! task index
-        integer itask
-        ! task array
-        integer tasks(maxtasks)
-        ! current task
-        integer task
+!------------------------- matrix elements
+! vzzkq(ig,jg,ist,jst,iq,ik): v^1/2 Z Z* v^1/2, iq irreducible, ik non-reduced
+! (only for the text files of elk-9.5.14_mod; the binary VZZQ_<iq>.OUT files of the
+! ELK 11.2.3 port are read one q-point at a time, vzz_bin = .true.)
+complex(8), allocatable :: vzzkq(:,:,:,:,:,:)
+logical vzz_bin
 
+!------------------------- q = 0 (head and wings), Drude term
+! q0mode 0: head/wings of the VZZ and EPS files (ELK t3hw=.false.: trace/3 head,
+!          (px+py+pz)/3 wings; reproduces ELK task 181/180 bit for bit)
+! q0mode 1: 3 x 3 head and Cartesian wings from PMATQ0.OUT and EPSQ0_exp.OUT
+!          (ELK t3hw=.true., task 320), projected on the direction q0dir
+integer q0mode
+real(8) q0dir(3)
+! raw momentum matrix elements pq0(1:3,i,j,ik) and v^1/2 rho_ij(G) sq0(G,i,j,ik) at q = 0
+complex(8), allocatable :: pq0(:,:,:,:),sq0(:,:,:,:)
+! Drude (intraband) term added to the q = 0 head, eps_D = -wp^2/((w+i gamma)(w+i eta)):
+! drude_deg = .true.: sum over the degenerate subspace |e_i - e_j| < drude_degtol
+!             (basis independent); .false.: diagonal p_ii only (as ELK task 121)
+logical drude,drude_deg
+real(8) drude_gamma,drude_swidth,drude_degtol
+integer drude_stype
+! ELK smearing (VARIABLES.OUT) and maximum occupancy
+integer elk_stype
+real(8) elk_swidth,occmax
+! largest Fermi-surface weight sdelta of a state OUTSIDE the window (Drude check)
+real(8) fsout
 
-        ! Conversion parameters
-        ! Hartree in eV (CODATA 2018)
-        real(8), parameter :: ha_ev = 27.211386245988d0
-        ! Recuded Planck constant times c speed of light [KeV*A] 
-        real(8), parameter :: hbarc_ev = 1.973269631d0
-        ! Bohr radius in Angstrom (CODATA 2018)
-        real(8), parameter :: br_ang=0.529177210903d0
-        ! keV to eV conversion
-        real(8), parameter :: kev_ev=1000.0d0
-        ! pi 
-        real(8), parameter :: pi= 3.14159265358979323844d0
-        ! imaginary unit
-        complex(8), parameter :: icomp = (0d0,1d0) 
+!------------------------- histogram / output control
+! largest |q+G| in the histogram (keV, 0 = all) and bin width (keV)
+real(8) kisto,dbin
+! .true. if the histogram contains local-field effects (file names)
+logical invers
+! .true.: eps_gg1 tasks do not invert (a combination with ELK follows)
+logical combination
 
-        end module
+!------------------------- tasks
+integer, parameter :: maxtasks=40
+integer ntasks,itask,task
+integer tasks(maxtasks)
+
+!------------------------- constants
+real(8), parameter :: ha_ev=27.211386245988d0     ! Hartree in eV (CODATA 2018)
+real(8), parameter :: hbarc_ev=1.973269631d0      ! hbar*c in keV*Angstrom
+real(8), parameter :: br_ang=0.529177210903d0     ! Bohr radius in Angstrom
+real(8), parameter :: kev_ev=1000.0d0
+real(8), parameter :: pi=3.14159265358979323846d0
+complex(8), parameter :: icomp=(0.d0,1.d0)
+
+end module

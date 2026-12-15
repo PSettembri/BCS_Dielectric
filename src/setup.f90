@@ -1,0 +1,270 @@
+!----------------------------------------------------------------------
+! m_setup: input.in, initialisation (task 0) and consistency checks.
+!----------------------------------------------------------------------
+module m_setup
+use modmain
+use modrand
+use m_utils
+use m_elkio
+implicit none
+private
+public :: read_input, task_init
+
+! values given in input.in that must be reconciled with ELK (task 0)
+real(8) :: eta_in=-1.d0, scissor_in=0.d0
+
+contains
+
+!======================================================================
+! input.in: ELK-style blocks (keyword line, value lines); lines starting
+! with '!' or '#' are comments; 'tasks' ends with a blank line.
+!======================================================================
+subroutine read_input
+character(256) block,str
+integer u,ios,i
+real(8) rdum
+! defaults
+ntasks=0
+epslat=1.d-6
+kisto=0.d0
+dbin=0.5d0
+smear=0.d0
+combination=.false.
+invers=.false.
+q0mode=1
+q0dir(:)=[1.d0,0.d0,0.d0]
+drude=.false.
+drude_deg=.true.
+drude_gamma=-1.d0
+drude_swidth=-1.d0
+drude_stype=-1
+drude_degtol=1.d-6
+! defaults of Part 2
+inp%nr(:)=120
+inp%irand=0
+inp%autokp=.true.
+inp%ef_window=0.d0
+inp%fermi_velocity=.true.
+el%nob=0
+el%n1=0
+el%nktot=10000
+el%fe_shift=0.d0
+samp%Pmin=0.01d0
+samp%width=0.002d0
+samp%skin=0.02d0
+qgr%nfinq(:)=30
+
+open(newunit=u,file='input.in',status='old',action='read',iostat=ios)
+if (ios /= 0) call errstop('read_input','cannot open input.in')
+do
+  read(u,*,iostat=ios) block
+  if (ios /= 0) exit
+  if ((scan(trim(block),'!') == 1).or.(scan(trim(block),'#') == 1)) cycle
+  select case(trim(block))
+  case('tasks')
+    do i=1,maxtasks+1
+      read(u,'(A)',iostat=ios) str
+      if ((ios /= 0).or.(trim(str) == '')) exit
+      if (i > maxtasks) call errstop('read_input','too many tasks')
+      read(str,*,iostat=ios) tasks(i)
+      if (ios /= 0) call errstop('read_input', &
+       'error reading tasks (blank line required after the tasks block)')
+      ntasks=i
+    end do
+    if (ntasks == 0) call errstop('read_input','no tasks to perform')
+  case('wminrf','wmaxrf','dwrf')
+    read(u,*,err=20) rdum
+    call warning('read_input','"'//trim(block)//'" is obsolete and ignored: '// &
+     'the frequencies are taken from ELK (wrf in VARIABLES.OUT)')
+  case('eta')
+    read(u,*,err=20) eta_in
+  case('scissor')
+    read(u,*,err=20) scissor_in
+  case('smear')
+    read(u,*,err=20) smear
+  case('epslat')
+    read(u,*,err=20) epslat
+  case('kisto')
+    read(u,*,err=20) kisto
+  case('dbin')
+    read(u,*,err=20) dbin
+  case('combination')
+    read(u,*,err=20) combination
+  case('q0mode')
+    read(u,*,err=20) q0mode
+  case('q0dir')
+    read(u,*,err=20) q0dir(:)
+  case('drude')
+    read(u,*,err=20) drude
+  case('drude_deg')
+    read(u,*,err=20) drude_deg
+  case('drude_gamma')
+    read(u,*,err=20) drude_gamma
+  case('drude_swidth')
+    read(u,*,err=20) drude_swidth
+  case('drude_stype')
+    read(u,*,err=20) drude_stype
+  case('drude_degtol')
+    read(u,*,err=20) drude_degtol
+  ! Part 2
+  case('nob')
+    read(u,*,err=20) el%nob
+    allocate(el%nkib(el%nob))
+  case('n1')
+    read(u,*,err=20) el%n1
+  case('nktot')
+    read(u,*,err=20) el%nktot
+  case('nkib')
+    if (allocated(el%nkib).and.(.not.inp%autokp)) then
+      read(u,*,err=20) el%nkib(:)
+    else
+      read(u,*,err=20)
+      call warning('read_input','nkib ignored: give nob and autokp=.false. before it')
+    end if
+  case('fe_shift')
+    read(u,*,err=20) el%fe_shift
+  case('pmin')
+    read(u,*,err=20) samp%Pmin
+  case('width')
+    read(u,*,err=20) samp%width
+  case('skin')
+    read(u,*,err=20) samp%skin
+  case('nr')
+    read(u,*,err=20) inp%nr(:)
+  case('irand')
+    read(u,*,err=20) inp%irand
+  case('autokp')
+    read(u,*,err=20) inp%autokp
+  case('ef_window')
+    read(u,*,err=20) inp%ef_window
+  case('fermi_velocity')
+    read(u,*,err=20) inp%fermi_velocity
+  case('nfinq')
+    read(u,*,err=20) qgr%nfinq(:)
+  case('')
+  case default
+    call warning('read_input','unknown keyword "'//trim(block)//'" ignored')
+  end select
+end do
+close(u)
+return
+20 continue
+call errstop('read_input','error reading block "'//trim(block)//'" of input.in')
+end subroutine
+
+!======================================================================
+! task 0: read the ELK output and initialise
+!======================================================================
+subroutine task_init
+call read_elk_variables()
+write(*,'("  VARIABLES.OUT read")')
+call read_fermi()
+call reconcile_input()
+call read_eigenvalues()
+call init_maps()
+call checks()
+call summary()
+end subroutine
+
+subroutine reconcile_input
+character(128) msg
+if (eta_in > 0.d0) then
+  if (abs(eta_in-eta) > 1.d-12) then
+    write(msg,'("eta from input.in (",G12.5,") differs from ELK swidth (",G12.5, &
+     &"): the combination with ELK eps_ext is inconsistent")') eta_in,eta
+    call warning('init',trim(msg))
+  end if
+  eta=eta_in
+end if
+! q = 0 direction and Drude parameters (defaults: the ELK values)
+if ((q0mode < 0).or.(q0mode > 1)) call errstop('init','q0mode must be 0 or 1')
+if (sqrt(sum(q0dir(:)**2)) < 1.d-8) call errstop('init','q0dir is zero')
+q0dir(:)=q0dir(:)/sqrt(sum(q0dir(:)**2))
+if (drude.and.(q0mode /= 1)) call errstop('init','drude requires q0mode = 1')
+if (drude_gamma < 0.d0) drude_gamma=eta
+if (drude_swidth <= 0.d0) drude_swidth=elk_swidth
+if (drude_stype < 0) drude_stype=elk_stype
+if ((scissor_in /= 0.d0).and.(abs(scissor_in-scissor) > 1.d-12)) then
+  call warning('init','scissor in input.in ignored: the scissor of the ELK run '// &
+   '(VARIABLES.OUT) is used, consistently with the VZZ matrix elements')
+end if
+end subroutine
+
+!----------------------------------------------------------------------
+! mapqirrtoq (symmetry S with S^T q_irr = q mod G, used in Part 2) and
+! rotg (index of S^T G)
+!----------------------------------------------------------------------
+subroutine init_maps
+integer iq,jq,isym,ig,jg
+integer rg(3)
+real(8) d(3)
+character(128) msg
+allocate(mapqirrtoq(nqptnr))
+mapqirrtoq(:)=0
+do iq=1,nqptnr
+  jq=ivqiq(ivq(1,iq),ivq(2,iq),ivq(3,iq))
+  do isym=1,nsymcrys
+    d(:)=matmul(vql(:,jq),symlatspa(:,:,isym))-vql(:,iq)
+    if (sum(abs(d(:)-anint(d(:)))) < epslat) then
+      mapqirrtoq(iq)=isym
+      exit
+    end if
+  end do
+  if (mapqirrtoq(iq) == 0) then
+    write(msg,'("no symmetry maps irreducible q ",I0," to q ",I0)') jq,iq
+    call errstop('init_maps',trim(msg))
+  end if
+end do
+allocate(rotg(nsymcrys,ngrf))
+rotg(:,:)=0
+do ig=1,ngrf
+  do isym=1,nsymcrys
+    rg(:)=matmul(ivg(:,ig),symlatspa(:,:,isym))
+    do jg=1,ngrf
+      if (all(ivg(:,jg) == rg(:))) then
+        rotg(isym,ig)=jg
+        exit
+      end if
+    end do
+    if (rotg(isym,ig) == 0) call errstop('init_maps', &
+     'G-vector set not closed under the crystal symmetries')
+  end do
+end do
+end subroutine
+
+!----------------------------------------------------------------------
+! requirements of the ELK run (documentation, Section "Requirements")
+!----------------------------------------------------------------------
+subroutine checks
+integer iq
+real(8) d(3)
+logical same
+if (any(ngridq(:) /= ngridk(:))) call warning('checks', &
+ 'ngridq /= ngridk: Part 2 (random sampling) requires equal grids')
+if (any(abs(vkloff(:)) > epslat)) call warning('checks', &
+ 'vkloff /= 0: Part 2 (random sampling) requires vkloff = 0')
+same=(nkpt == nqpt)
+if (same) then
+  do iq=1,nqpt
+    d(:)=vkl(:,iq)-vql(:,iq)
+    if (sum(abs(d(:)-anint(d(:)))) > epslat) same=.false.
+  end do
+end if
+if (.not.same) call warning('checks', &
+ 'irreducible k and q sets differ (reducek/reduceq?): Part 2 requires them equal')
+if (abs(sum(wqpt(:))-1.d0) > 1.d-8) call errstop('checks','q-point weights do not sum to 1')
+if (any(elkocc(:,:) > 2.d0+1.d-8)) call warning('checks','occupancies > 2')
+end subroutine
+
+subroutine summary
+write(*,'("  lattice: omega =",F12.6," bohr^3, nsymcrys =",I3)') omega,nsymcrys
+write(*,'("  k-grid ",3I4," (nkpt =",I5,", nkptnr =",I6,"),  q-grid ",3I4, &
+ &" (nqpt =",I5,")")') ngridk,nkpt,nkptnr,ngridq,nqpt
+write(*,'("  ngrf =",I4,"  states ",I4," ..",I4," (nstates =",I3,", nstsv =",I4,")")') &
+ ngrf,nstminrf,nstmaxrf,nstates,nstsv
+write(*,'("  frequencies: nw =",I5,", w =",F10.6," ..",F10.6," Ha, eta =",G12.5," Ha")') &
+ nw,w(1),w(nw),eta
+write(*,'("  E_F =",F14.10," Ha, scissor =",G12.5," Ha")') elkfermi,scissor
+end subroutine
+
+end module
