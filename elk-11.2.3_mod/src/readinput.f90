@@ -261,6 +261,12 @@ ecvcut=-3.5d0
 esccut=-0.4d0
 gmaxrf=3.d0
 mbwgrf=-1
+! BCSDiel modification (task 181)
+nstminrf=1
+nstmaxrf=0
+write_vzz=.false.
+write_eps=.false.
+bare_coul=.false.
 emaxrf=1.d6
 ntemp=40
 nvbse0=2
@@ -1521,6 +1527,17 @@ case('gmaxrf','gmaxrpa')
   end if
 case('mbwgrf')
   read(50,*,err=20) mbwgrf
+! BCSDiel modification (task 181)
+case('nstminrf')
+  read(50,*,err=20) nstminrf
+case('nstmaxrf')
+  read(50,*,err=20) nstmaxrf
+case('write_vzz')
+  read(50,*,err=20) write_vzz
+case('write_eps')
+  read(50,*,err=20) write_eps
+case('bare_coul')
+  read(50,*,err=20) bare_coul
 case('emaxrf')
   read(50,*,err=20) emaxrf
   if (emaxrf < 0.d0) then

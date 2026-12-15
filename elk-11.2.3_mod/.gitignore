@@ -1,0 +1,3 @@
+# build products of ELK (objects and modules are ignored by the top-level .gitignore)
+src/elk
+src/build.log

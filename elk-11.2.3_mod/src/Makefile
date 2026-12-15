@@ -13,7 +13,8 @@ SRC_elk = elk.f90
 
 # main subroutines and functions
 SRC_main0 = \
- projsbf.f90 addlorbcnd.f90 nuclei.f90 gaunt.f90 potxcmt.f90
+ writevzz.f90 vzz.f90 genvzz.f90 putvzzq.f90 epsext.f90 genvchi0ext.f90 \
+ putepsq.f90 putpmatq0.f90 putepsq0.f90 projsbf.f90 addlorbcnd.f90 nuclei.f90 gaunt.f90 potxcmt.f90
 
 SRC_main1 = \
  energynn.f90 genvmatk.f90 symdmat.f90 gradzf.f90 rfirctof.f90 wfmtsv.f90 \

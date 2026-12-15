@@ -158,6 +158,8 @@ else
     call writevars('vkloff',nv=3,rva=vkloff)
     call writevars('nkpt',iv=nkpt)
     call writevars('ivkik',nv=nkptnr,iva=ivkik)
+! BCSDiel modification (task 181)
+    call writevars('ivkiknr',nv=nkptnr,iva=ivkiknr)
     call writevars('ivk',nv=3*nkptnr,iva=ivk)
     call writevars('vkl',nv=3*nkptnr,rva=vkl)
     call writevars('wkpt',nv=nkpt,rva=wkpt)
@@ -285,7 +287,7 @@ allocate(apwdfr(apwordmax,0:lmaxapw,natmtot))
 if (allocated(lofr)) deallocate(lofr)
 allocate(lofr(nrmtmax,2,nlomax,natmtot))
 ! store single-precision radial functions if required
-if (any(task == [5,180,185,240,241,300,320,330,331,460,461,462,463,478,600,601,&
+if (any(task == [5,180,181,185,240,241,300,320,330,331,460,461,462,463,478,600,601,&
  620,670,680,700,701,720,725,820]).or.(xctype(1) < 0).or.ksgwrho) then
   if (allocated(apwfr_sp)) deallocate(apwfr_sp)
   allocate(apwfr_sp(nrcmtmax,apwordmax,0:lmaxapw,natmtot))
@@ -377,6 +379,8 @@ if (wrtvars) then
   call writevars('nstsv',iv=nstsv)
   call writevars('stype',iv=stype)
   call writevars('swidth',rv=swidth)
+! BCSDiel modification (task 181)
+  call writevars('scissor',rv=scissor)
 end if
 
 call timesec(ts1)

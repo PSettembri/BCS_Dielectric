@@ -31,7 +31,7 @@ if (mp_mpi) call writegvecrf
 ! frequencies for reponse functions
 nwrf=1
 if (allocated(wrf)) deallocate(wrf)
-if (any(task == [320,330,331,820])) then
+if (any(task == [181,320,330,331,820])) then
   nwrf=nwplot
   allocate(wrf(nwrf))
   w1=wplot(1)
@@ -57,6 +57,14 @@ if (wrtvars) then
   call writevars('ngrf',iv=ngrf)
   call writevars('nwrf',iv=nwrf)
   call writevars('wrf',nv=nwrf,zva=wrf)
+! BCSDiel modification (task 181)
+  call writevars('nstminrf',iv=nstminrf)
+  call writevars('nstmaxrf',iv=nstmaxrf)
+  if (bare_coul) then
+    call writevars('bare_coul',iv=1)
+  else
+    call writevars('bare_coul',iv=0)
+  end if
 end if
 
 end subroutine

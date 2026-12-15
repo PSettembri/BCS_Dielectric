@@ -97,7 +97,7 @@ do itask=1,ntasks
 ! check if task can be run with MPI
   if (lp_mpi > 0) then
     if (all(task /= [-1,0,1,2,3,5,15,16,28,29,61,62,63,110,120,121,125,135,136,&
-     162,170,180,185,200,201,202,205,208,209,240,241,270,271,300,320,330,331, &
+     162,170,180,181,185,200,201,202,205,208,209,240,241,270,271,300,320,330,331, &
      350,351,352,371,372,373,380,390,420,421,440,460,461,462,463,471,478,600, &
      601,610,620,630,640,670,680,700,701,720,725,820])) then
       write(*,'("Info(elk): MPI process ",I0," idle for task ",I0)') lp_mpi,task
@@ -177,6 +177,8 @@ do itask=1,ntasks
     call emdplot
   case(180)
     call writeepsinv
+  case(181)
+    call writevzz
   case(185)
     call writehmlbse
   case(186)
@@ -1767,6 +1769,9 @@ end program
 !   171/2/3 & 1/2/3D plot of the electron momentum density. \\
 !   180 & Generate the RPA inverse dielectric function with local contributions
 !    $\epsilon^{-1}({\bf G},{\bf G}',{\bf q},\omega)$ and write it to file. \\
+!   181 & (BCSDiel modification) Write $v^{1/2}Z_{ij}({\bf G})Z^*_{ij}({\bf G}')v^{1/2}$ for the
+!    states {\tt nstminrf} to {\tt nstmaxrf} ({\tt write\_vzz}) and the RPA
+!    $\epsilon$ without the pairs inside that window ({\tt write\_eps}). \\
 !   185 & Write the Bethe-Salpeter equation (BSE) Hamiltonian to file. \\
 !   186 & Diagonalise the BSE Hamiltonian and write the eigenvectors and
 !         eigenvalues to file. \\

@@ -41,7 +41,7 @@ else
     end if
   end do
 end if
-if (any(task == [105,180,185,320,330,331,670,680])) then
+if (any(task == [105,180,181,185,320,330,331,670,680])) then
 ! equal k- and q-point grids for nesting function, BSE, linear-reposnse TDDFT
 ! and TDHFC
   ngridq(:)=ngridk(:)
@@ -101,6 +101,8 @@ if (wrtvars) then
   call writevars('ngridq',nv=3,iva=ngridq)
   call writevars('nqpt',iv=nqpt)
   call writevars('ivqiq',nv=nqptnr,iva=ivqiq)
+! BCSDiel modification (task 181)
+  call writevars('ivqiqnr',nv=nqptnr,iva=ivqiqnr)
   call writevars('ivq',nv=3*nqptnr,iva=ivq)
   call writevars('vql',nv=3*nqptnr,rva=vql)
   call writevars('wqpt',nv=nqpt,rva=wqpt)
@@ -109,7 +111,7 @@ end if
 !--------------------------------------------------------!
 !     OEP, Hartree-Fock, RDMFT, BSE and GW variables     !
 !--------------------------------------------------------!
-if (any(task == [5,180,185,300,320,330,331,600,601,620,670]).or. &
+if (any(task == [5,180,181,185,300,320,330,331,600,601,620,670]).or. &
  (xctype(1) < 0).or.ksgwrho) then
 ! determine the regularised Coulomb Green's function for small q
   call gengclq

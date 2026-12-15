@@ -1164,6 +1164,12 @@ real(8) emaxrf
 integer ngrf
 ! matrix bandwidth of response functions in the G-vector basis
 integer mbwgrf
+! BCSDiel modification (task 181): first and last state of the window for VZZ
+integer nstminrf,nstmaxrf
+! BCSDiel modification (task 181): write VZZ files and/or the external-band eps files
+logical write_vzz,write_eps
+! BCSDiel modification (task 181): bare Coulomb 4pi/|q+G|^2 instead of the regularised gclq
+logical bare_coul
 ! number of response function frequencies
 integer nwrf
 ! complex response function frequencies
