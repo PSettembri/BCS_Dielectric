@@ -48,7 +48,7 @@ setup.o:     modmain.o utils.o elkio.o
 histogram.o: modmain.o utils.o
 q0.o:        modmain.o utils.o
 response.o:  modmain.o utils.o elkio.o histogram.o q0.o
-random.o:    modmain.o utils.o q0.o response.o
+random.o:    modmain.o utils.o elkio.o q0.o response.o
 bcsdiel.o:   modmain.o utils.o setup.o elkio.o q0.o response.o random.o
 
 clean:

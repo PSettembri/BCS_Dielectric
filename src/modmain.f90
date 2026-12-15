@@ -22,6 +22,8 @@ real(8) scissor
 ! eigenvalues and occupancies of the window states, non-reduced k index:
 ! elkeig(ist,ik), ist = 1..nstates (ELK state ist+nstminrf-1), ik = 1..nkptnr
 real(8), allocatable :: elkeig(:,:),elkocc(:,:)
+! the same eigenvalues before the scissor (Part 2: band interpolation)
+real(8), allocatable :: elkeig0(:,:)
 
 !------------------------- k- and q-point sets (ELK genppts ordering:
 ! the nkpt irreducible points first, the reducible ones after)
@@ -72,6 +74,15 @@ integer rand_band_offset
 real(8) eta_rand
 ! memory for the pair weights Z of a block of q-points (GB)
 real(8) rand_mem
+! sampling of the window bands (task 11): points per state, Saxon-Woods
+! acceptance P(xi) = pmin + (1-pmin)(1+exp(-width/skin))/(1+exp((|xi|-width)/skin)),
+! xi = e - E_F (Ha), random seed
+integer rand_npts,rand_seed
+real(8) rand_pmin,rand_width,rand_skin
+! optional directory of a denser ELK eigenvalue-only run used for the interpolation
+character(256) eig_dir
+! optional grid on which the interpolated bands are written (interp_grid.dat)
+integer rand_checkgrid(3)
 
 !------------------------- crystal symmetries (lattice coordinates)
 integer nsymcrys

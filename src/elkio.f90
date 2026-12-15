@@ -15,7 +15,7 @@ use modmain
 use m_utils
 implicit none
 private
-public :: read_elk_variables, read_fermi, read_eigenvalues
+public :: read_elk_variables, read_fermi, read_eigenvalues, read_eig_grid
 public :: read_vzz, read_epsfile, write_epsfile, get_vzzq, get_epsext_q
 
 ! Fermi energy of VARIABLES.OUT (huge if absent)
@@ -265,6 +265,11 @@ else
   call warning('read_eigenvalues','EVALSV.OUT/OCCSV.OUT not found, using '// &
    'EIGVAL.OUT (10 digits: ~1e-8 relative agreement with ELK)')
 end if
+! eigenvalues before the scissor (Part 2: band interpolation)
+allocate(elkeig0(nstates,nkptnr))
+do ik=1,nkptnr
+  elkeig0(:,ik)=e(nstminrf:nstmaxrf,ivkik(ivk(1,ik),ivk(2,ik),ivk(3,ik)))
+end do
 ! scissor as in ELK getevalsv: every state above E_F is shifted
 if (abs(scissor) > 1.d-8) then
   where (e(:,:) > elkfermi) e(:,:)=e(:,:)+scissor
@@ -283,6 +288,104 @@ do ik=1,nkptnr
   elkeig(:,ik)=e(nstminrf:nstmaxrf,jk)
   elkocc(:,ik)=o(nstminrf:nstmaxrf,jk)
 end do
+call check_multiplets(e)
+end subroutine
+
+!----------------------------------------------------------------------
+! warn if the window splits a degenerate multiplet (a state just outside the
+! window degenerate with the first or last window state at some k)
+!----------------------------------------------------------------------
+subroutine check_multiplets(e)
+real(8), intent(in) :: e(nstsv,nkpt)
+real(8), parameter :: tol=1.d-6
+real(8) dlo,dhi
+character(256) msg
+dlo=huge(1.d0)
+dhi=huge(1.d0)
+if (nstminrf > 1) dlo=minval(abs(e(nstminrf,:)-e(nstminrf-1,:)))
+if (nstmaxrf < nstsv) dhi=minval(abs(e(nstmaxrf+1,:)-e(nstmaxrf,:)))
+if (dlo < tol) then
+  write(msg,'("states ",I0," and ",I0," are degenerate (",ES9.2," Ha) at some k: the window ", &
+   &"splits a multiplet (fine for eps on the grid; Part 2 replaces the window energies, so the ", &
+   &"window should contain whole multiplets)")') nstminrf-1,nstminrf,dlo
+  call warning('check_multiplets',trim(msg))
+end if
+if (dhi < tol) then
+  write(msg,'("states ",I0," and ",I0," are degenerate (",ES9.2," Ha) at some k: the window ", &
+   &"splits a multiplet (fine for eps on the grid; Part 2 replaces the window energies, so the ", &
+   &"window should contain whole multiplets)")') nstmaxrf,nstmaxrf+1,dhi
+  call warning('check_multiplets',trim(msg))
+end if
+end subroutine
+
+!======================================================================
+! Part 2 (eig_dir): eigenvalues of the window states on the full k-grid of another
+! ELK run (a denser eigenvalue-only run of the same crystal) in directory dir:
+! eg(ist,i1,i2,i3), ist = 1..nstates (ELK states nstminrf..nstmaxrf), relative to
+! that run's Fermi energy, before any scissor
+!======================================================================
+subroutine read_eig_grid(dir,ng,eg)
+character(*), intent(in) :: dir
+integer, intent(out) :: ng(3)
+real(8), allocatable, intent(out) :: eg(:,:,:,:)
+integer nk,nst,i1,i2,i3,ik,u,ios,n,ntot
+integer, allocatable :: ivkik_(:,:,:)
+real(8) av(3,3),ef,v(3),off(3)
+real(8), allocatable :: e(:,:),vkl_(:,:)
+integer(8) rl,fsize
+character(256) msg
+call vars_load(trim(dir)//'/VARIABLES.OUT')
+ng=var_iarr('ngridk',3)
+ntot=ng(1)*ng(2)*ng(3)
+av=reshape(var_rarr('avec',9),[3,3])
+if (maxval(abs(av-avec)) > 1.d-8) call errstop('read_eig_grid', &
+ trim(dir)//': lattice vectors differ from the main ELK run')
+off=var_rarr('vkloff',3)
+if (any(abs(off) > 1.d-8)) call errstop('read_eig_grid',trim(dir)//': vkloff must be 0')
+nk=var_int('nkpt')
+nst=var_int('nstsv')
+if (nst < nstmaxrf) call errstop('read_eig_grid',trim(dir)//': nstsv < nstmaxrf')
+allocate(ivkik_(0:ng(1)-1,0:ng(2)-1,0:ng(3)-1),vkl_(3,nk))
+ivkik_=reshape(var_iarr('ivkik',ntot),ng)
+vkl_=reshape(var_rarr('vkl',3*nk),[3,nk])
+ef=huge(1.d0)
+if (vars_has('efermi')) ef=var_real('efermi')
+deallocate(vl)
+nvl=0
+if (ef == huge(1.d0)) then
+  open(newunit=u,file=trim(dir)//'/EFERMI.OUT',status='old',action='read',iostat=ios)
+  if (ios /= 0) call errstop('read_eig_grid','cannot open '//trim(dir)//'/EFERMI.OUT')
+  read(u,*) ef
+  close(u)
+end if
+! EVALSV.OUT: record = vkl(3) real8, nstsv int4, values(nstsv) real8
+allocate(e(nst,nk))
+rl=28+8*int(nst,8)
+open(newunit=u,file=trim(dir)//'/EVALSV.OUT',access='stream',form='unformatted', &
+ status='old',action='read',iostat=ios)
+if (ios /= 0) call errstop('read_eig_grid','cannot open '//trim(dir)//'/EVALSV.OUT')
+inquire(unit=u,size=fsize)
+if (fsize /= rl*nk) call errstop('read_eig_grid',trim(dir)//'/EVALSV.OUT: wrong size')
+do ik=1,nk
+  read(u,pos=(ik-1)*rl+1) v,n,e(:,ik)
+  if ((n /= nst).or.(sum(abs(v-vkl_(:,ik))) > 1.d-6)) call errstop('read_eig_grid', &
+   trim(dir)//'/EVALSV.OUT does not match its VARIABLES.OUT')
+end do
+close(u)
+allocate(eg(nstates,0:ng(1)-1,0:ng(2)-1,0:ng(3)-1))
+do i3=0,ng(3)-1
+  do i2=0,ng(2)-1
+    do i1=0,ng(1)-1
+      eg(:,i1,i2,i3)=e(nstminrf:nstmaxrf,ivkik_(i1,i2,i3))-ef
+    end do
+  end do
+end do
+write(msg,'(A,": ",I0,"x",I0,"x",I0," grid, E_F =",F14.10," Ha (main run:",F14.10,")")') &
+ trim(dir),ng,ef,elkfermi
+write(*,'("  eigenvalues for the interpolation: ",A)') trim(msg)
+if (abs(ef-elkfermi) > 1.d-3) call warning('read_eig_grid', &
+ 'E_F of '//trim(dir)//' differs by more than 1 mHa from the main run (energies are '// &
+ 'taken relative to each run''s E_F)')
 end subroutine
 
 subroutine read_svbin(fname,a)

@@ -13,7 +13,7 @@ use m_setup, only: read_input, task_init
 use m_elkio, only: read_vzz
 use m_q0, only: read_pmatq0
 use m_response
-use m_random, only: task_read_random, task_epsint_random
+use m_random, only: task_sample, task_read_random, task_epsint_random
 implicit none
 integer(8) c0,c1,crate
 character(64) msg
@@ -56,6 +56,8 @@ do itask=1,ntasks
   case(10)
     call task_combine()
 ! ------------------------------------------------ Part 2: random k-points
+  case(11)
+    call task_sample()
   case(12)
     call task_read_random()
   case(13)

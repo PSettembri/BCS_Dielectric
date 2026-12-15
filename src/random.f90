@@ -21,7 +21,9 @@
 !
 ! q = 0 (q0mode 1): the head and wings use z0 = the same sum with an extra 1/e_nm,
 ! over the pairs of DIFFERENT window states in the q = 0 cell (same-state pairs are
-! the intraband part, given by the Drude term of the grid).
+! the intraband part, given by the Drude term of the grid). In the q = 0 cell both
+! orderings (n,m), (m,n) use the grid point of min(n,m): the 1/(w + i eta) of the head
+! then cancels pairwise, as on the grid (otherwise Im eps(w -> 0) /= 0).
 !
 ! Occupancies: ELK smearing (stype, swidth of VARIABLES.OUT) of the energy relative
 ! to E_F, before the scissor, as ELK OCCSV. Pairs with |f_n - f_m| < 1e-8 N_k/Omega
@@ -35,16 +37,23 @@ use modmain
 use m_utils
 use m_response, only: epsint_alloc, epsint_q, epsint_q0, epsint_done
 use m_q0, only: iq_gamma
+use m_elkio, only: read_eig_grid
 !$ use omp_lib
 implicit none
 private
-public :: task_read_random, task_epsint_random
+public :: task_sample, task_read_random, task_epsint_random
 
 ! random points of the window: lattice coordinates in [0,1), energy (Ha, same zero as
 ! ELK, scissor applied), occupancy, weight (normalised per state), window state index
 integer :: nrand=0
 real(8), allocatable :: krand(:,:),erand(:),frand(:),wrand(:)
 integer, allocatable :: srand(:)
+! Fourier interpolation of the window bands: R-vectors (integer lattice
+! coordinates, Wigner-Seitz images included), coefficients, bounds of irv
+integer :: nrv=0
+integer, allocatable :: irv(:,:)
+complex(8), allocatable :: crv(:,:)
+integer rmin_(3),rmax_(3)
 
 contains
 
@@ -53,9 +62,8 @@ contains
 !======================================================================
 subroutine task_read_random
 integer u,ios,n,i,j,ib,ist,nskip
-integer, allocatable :: cnt(:)
-real(8) v(3),e,wt,fac,eabs
-real(8), allocatable :: k0(:,:),e0(:),w0(:),wsum(:)
+real(8) v(3),e,wt,fac
+real(8), allocatable :: k0(:,:),e0(:),w0(:)
 integer, allocatable :: s0(:)
 character(512) line,msg
 call check_grids()
@@ -70,6 +78,8 @@ read(line(j+1:),*,iostat=ios) n
 if ((ios /= 0).or.(n < 1)) call errstop('read_random',trim(rand_file)// &
  ': cannot read the number of points from the header')
 allocate(k0(3,n),e0(n),w0(n),s0(n))
+fac=1.d0
+if (trim(rand_eunit) == 'ry') fac=0.5d0
 nskip=0
 j=0
 do i=1,n
@@ -86,28 +96,45 @@ do i=1,n
   end if
   j=j+1
   k0(:,j)=v(:)
-  e0(j)=e
+! energy in Ha, same zero as ELK
+  e0(j)=fac*e
+  if (trim(rand_eref) == 'ef') e0(j)=e0(j)+elkfermi
   w0(j)=wt
   s0(j)=ist
 end do
 close(u)
-nrand=j
+write(*,'("  ",A,": ",I0," points read, ",I0," in the window, ",I0," outside skipped")') &
+ trim(rand_file),n,j,nskip
+write(*,'("  energy unit ",A,", reference ",A,", ELK state = band + ",I0)') &
+ trim(rand_eunit),trim(rand_eref),rand_band_offset
+call set_points(j,k0,e0,w0,s0)
+end subroutine
+
+!----------------------------------------------------------------------
+! store the random points of the window: k (lattice coordinates, any cell),
+! e (Ha, same zero as ELK, before the scissor), weights, window state index
+!----------------------------------------------------------------------
+subroutine set_points(n,k0,e0,w0,s0)
+integer, intent(in) :: n
+real(8), intent(in) :: k0(3,n),e0(n),w0(n)
+integer, intent(in) :: s0(n)
+integer i,ist
+integer, allocatable :: cnt(:)
+real(8), allocatable :: wsum(:)
+character(256) msg
+nrand=n
 if (allocated(krand)) deallocate(krand,erand,frand,wrand,srand)
 allocate(krand(3,nrand),erand(nrand),frand(nrand),wrand(nrand),srand(nrand))
 allocate(cnt(nstates),wsum(nstates))
-fac=1.d0
-if (trim(rand_eunit) == 'ry') fac=0.5d0
 cnt(:)=0
 wsum(:)=0.d0
 do i=1,nrand
   krand(:,i)=k0(:,i)-floor(k0(:,i))
-  eabs=fac*e0(i)
-  if (trim(rand_eref) == 'ef') eabs=eabs+elkfermi
 ! occupancy as ELK occupy, before the scissor
-  frand(i)=occmax*stheta(elk_stype,(elkfermi-eabs)/elk_swidth)
+  frand(i)=occmax*stheta(elk_stype,(elkfermi-e0(i))/elk_swidth)
 ! scissor as in ELK getevalsv (and Part 1): every state above E_F is shifted
-  if ((abs(scissor) > 1.d-8).and.(eabs > elkfermi)) eabs=eabs+scissor
-  erand(i)=eabs
+  erand(i)=e0(i)
+  if ((abs(scissor) > 1.d-8).and.(e0(i) > elkfermi)) erand(i)=e0(i)+scissor
   wrand(i)=w0(i)
   srand(i)=s0(i)
   cnt(s0(i))=cnt(s0(i))+1
@@ -128,15 +155,299 @@ end do
 do i=1,nrand
   wrand(i)=wrand(i)/wsum(srand(i))
 end do
-write(*,'("  ",A,": ",I0," points read, ",I0," in the window, ",I0," outside skipped")') &
- trim(rand_file),n,nrand,nskip
-write(*,'("  energy unit ",A,", reference ",A,", ELK state = band + ",I0)') &
- trim(rand_eunit),trim(rand_eref),rand_band_offset
 do ist=1,nstates
   write(*,'("    state ",I4,": ",I8," points, e - E_F = ",F12.6," .. ",F12.6," Ha")') &
    ist+nstminrf-1,cnt(ist),minval(erand,mask=(srand == ist))-elkfermi, &
    maxval(erand,mask=(srand == ist))-elkfermi
 end do
+end subroutine
+
+!======================================================================
+! task 11: sampling of the window bands (gapped materials)
+!
+! The window bands are Fourier-interpolated from their eigenvalues on a full k-grid
+! (the ELK grid, or the denser eigenvalue-only run in eig_dir):
+!   e(k) = sum_R c_R exp(2 pi i k.R),  c_R = (1/N) sum_k e(k) exp(-2 pi i k.R),
+! with R in the Wigner-Seitz cell of the N1 x N2 x N3 supercell (R shared equally
+! among its equivalent images R + N L on the cell boundary), so that the
+! interpolation is exact at the grid points and uses the shortest R (smoothest).
+! For each window state, k is drawn uniformly in [0,1)^3 and accepted with the
+! Saxon-Woods probability P(xi), xi = e(k) - E_F (rand_pmin, rand_width, rand_skin);
+! the weight is 1/P, normalised per state. The points are written to rand_file
+! (Ha, relative to E_F, band = ELK state index: read back by task 12 with the
+! default rand_eunit, rand_eref, rand_band_offset) and kept in memory for task 13.
+!======================================================================
+subroutine task_sample
+integer ng(3),ist,ntrial,nacc,nb,i,u,j,ntot
+real(8) gap,width,vbm,cbm,p,pmax_
+real(8), allocatable :: eg(:,:,:,:),kb(:,:),ub(:),eb(:)
+real(8), allocatable :: k0(:,:),e0(:),w0(:)
+integer, allocatable :: s0(:),iseed(:)
+character(256) msg
+call check_grids()
+! eigenvalues on the interpolation grid, relative to E_F, before the scissor
+if (len_trim(eig_dir) == 0) then
+  ng(:)=ngridk(:)
+  allocate(eg(nstates,0:ng(1)-1,0:ng(2)-1,0:ng(3)-1))
+  do i=1,nkptnr
+    eg(:,ivk(1,i),ivk(2,i),ivk(3,i))=elkeig0(:,i)-elkfermi
+  end do
+  write(*,'("  eigenvalues for the interpolation: ELK grid ",I0,"x",I0,"x",I0)') ng
+else
+  call read_eig_grid(eig_dir,ng,eg)
+end if
+call fourier_setup(ng,eg)
+if (any(rand_checkgrid(:) > 0)) call write_interp_grid(rand_checkgrid)
+! Saxon-Woods width: at least twice the gap of the window (as the former code)
+vbm=-huge(1.d0)
+cbm=huge(1.d0)
+do ist=1,nstates
+  if (maxval(eg(ist,:,:,:)) < 0.d0) vbm=max(vbm,maxval(eg(ist,:,:,:)))
+  if (minval(eg(ist,:,:,:)) > 0.d0) cbm=min(cbm,minval(eg(ist,:,:,:)))
+end do
+gap=0.d0
+if ((vbm > -huge(1.d0)).and.(cbm < huge(1.d0))) gap=cbm-vbm
+width=rand_width
+if (width < gap) then
+  width=2.d0*gap
+  write(*,'("  Saxon-Woods width raised from ",G12.5," to 2 x gap = ",G12.5," Ha")') &
+   rand_width,width
+end if
+write(*,'("  sampling: ",I0," points per state, pmin =",G11.4,", width =",G11.4, &
+ &" Ha, skin =",G11.4," Ha, seed ",I0)') rand_npts,rand_pmin,width,rand_skin,rand_seed
+! random numbers: reproducible, independent of the number of threads
+call random_seed(size=j)
+allocate(iseed(j))
+do i=1,j
+  iseed(i)=rand_seed*7919+i*104729
+end do
+call random_seed(put=iseed)
+ntot=nstates*rand_npts
+allocate(k0(3,ntot),e0(ntot),w0(ntot),s0(ntot))
+j=0
+do ist=1,nstates
+  nacc=0
+  ntrial=0
+  pmax_=0.d0
+  do while (nacc < rand_npts)
+    nb=max(1000,2*(rand_npts-nacc))
+    allocate(kb(3,nb),ub(nb),eb(nb))
+    call random_number(kb)
+    call random_number(ub)
+!$omp parallel do schedule(static)
+    do i=1,nb
+      eb(i)=interp_e(kb(:,i),ist)
+    end do
+!$omp end parallel do
+    do i=1,nb
+      ntrial=ntrial+1
+      p=sw_prob(eb(i),width)
+      if (ub(i) >= p) cycle
+      nacc=nacc+1
+      j=j+1
+      k0(:,j)=kb(:,i)
+      e0(j)=eb(i)+elkfermi
+      w0(j)=1.d0/p
+      s0(j)=ist
+      if (nacc == rand_npts) exit
+    end do
+    deallocate(kb,ub,eb)
+    if (ntrial > 1000000000) call errstop('sample','more than 1e9 trials: raise rand_pmin')
+  end do
+  write(*,'("    state ",I4,": ",I0," points accepted out of ",I0," trials")') &
+   ist+nstminrf-1,nacc,ntrial
+end do
+! file: k, e - E_F (Ha), weight (normalised per state), ELK state index
+do ist=1,nstates
+  p=sum(w0,mask=(s0 == ist))
+  where (s0 == ist) w0=w0/p
+end do
+open(newunit=u,file=trim(rand_file),action='write',status='replace')
+write(u,'(" #",I12,"  1   BCSDiel task 11: Ha, relative to E_F, band = ELK state")') ntot
+do i=1,ntot
+  write(u,'(3F22.16,2ES24.15E3,I6)') k0(:,i),e0(i)-elkfermi,w0(i),s0(i)+nstminrf-1
+end do
+close(u)
+write(msg,'(I0," points written to ",A)') ntot,trim(rand_file)
+write(*,'("  ",A)') trim(msg)
+call set_points(ntot,k0,e0,w0,s0)
+end subroutine
+
+real(8) function sw_prob(xi,width)
+real(8), intent(in) :: xi,width
+sw_prob=rand_pmin+(1.d0-rand_pmin)*(1.d0+exp(-width/rand_skin)) &
+ /(1.d0+exp(min((abs(xi)-width)/rand_skin,700.d0)))
+end function
+
+!----------------------------------------------------------------------
+! Fourier coefficients of the window bands on the grid ng (see task_sample)
+!----------------------------------------------------------------------
+subroutine fourier_setup(ng,eg)
+integer, intent(in) :: ng(3)
+real(8), intent(in) :: eg(nstates,0:ng(1)-1,0:ng(2)-1,0:ng(3)-1)
+integer i,j,i1,i2,i3,j1,j2,j3,l1,l2,l3,nd,n,ir,ist
+integer, allocatable :: ir_(:,:)
+real(8) d,dmin,v(3),err,x
+complex(8), allocatable :: c(:,:,:,:)
+real(8) rr(125)
+integer ii(3,125)
+n=ng(1)*ng(2)*ng(3)
+! c(R) = (1/N) sum_k e(k) exp(-2 pi i k.R), one axis at a time
+allocate(c(nstates,0:ng(1)-1,0:ng(2)-1,0:ng(3)-1))
+c(:,:,:,:)=eg(:,:,:,:)
+call dft_axis(c,ng,1)
+call dft_axis(c,ng,2)
+call dft_axis(c,ng,3)
+c(:,:,:,:)=c(:,:,:,:)/dble(n)
+! Wigner-Seitz images: for each R of the box, the shortest R + N L (L in [-2,2]^3)
+if (allocated(irv)) deallocate(irv,crv)
+allocate(ir_(3,8*n),crv(nstates,8*n))
+nrv=0
+do i3=0,ng(3)-1
+  do i2=0,ng(2)-1
+    do i1=0,ng(1)-1
+      nd=0
+      dmin=huge(1.d0)
+      do l3=-2,2
+        do l2=-2,2
+          do l1=-2,2
+            j1=i1+l1*ng(1)
+            j2=i2+l2*ng(2)
+            j3=i3+l3*ng(3)
+            v(:)=avec(:,1)*j1+avec(:,2)*j2+avec(:,3)*j3
+            d=sqrt(sum(v(:)**2))
+            nd=nd+1
+            rr(nd)=d
+            ii(:,nd)=[j1,j2,j3]
+            dmin=min(dmin,d)
+          end do
+        end do
+      end do
+! all images within a relative tolerance of the shortest one
+      j=0
+      do ir=1,nd
+        if (rr(ir) < dmin*(1.d0+1.d-8)+1.d-10) j=j+1
+      end do
+      do ir=1,nd
+        if (rr(ir) < dmin*(1.d0+1.d-8)+1.d-10) then
+          nrv=nrv+1
+          if (nrv > size(ir_,2)) call errstop('fourier_setup','too many R vectors')
+          ir_(:,nrv)=ii(:,ir)
+          crv(:,nrv)=c(:,i1,i2,i3)/dble(j)
+        end if
+      end do
+    end do
+  end do
+end do
+allocate(irv(3,nrv))
+irv(:,:)=ir_(:,1:nrv)
+rmin_(:)=minval(irv,dim=2)
+rmax_(:)=maxval(irv,dim=2)
+! exactness at the grid points (all of them up to 4096, else a sample)
+err=0.d0
+do i=1,min(n,4096)
+  j=1+mod((i-1)*max(1,n/4096),n)
+  i1=mod(j-1,ng(1))
+  i2=mod((j-1)/ng(1),ng(2))
+  i3=(j-1)/(ng(1)*ng(2))
+  v(:)=dble([i1,i2,i3])/dble(ng(:))
+  do ist=1,nstates
+    x=interp_e(v,ist)
+    err=max(err,abs(x-eg(ist,i1,i2,i3)))
+  end do
+end do
+write(*,'("  Fourier interpolation: ",I0," R-vectors (",I0," with boundary images), ", &
+ &"max |e - e_grid| at the grid points =",ES9.2," Ha")') n,nrv,err
+if (err > 1.d-8) call warning('fourier_setup','the interpolation is not exact at the grid points')
+end subroutine
+
+! in-place discrete Fourier transform exp(-2 pi i k.R) along one axis
+subroutine dft_axis(c,ng,ax)
+integer, intent(in) :: ng(3),ax
+complex(8), intent(inout) :: c(nstates,0:ng(1)-1,0:ng(2)-1,0:ng(3)-1)
+integer m,i,j,i1,i2,i3
+complex(8), allocatable :: ph(:,:),t(:,:)
+real(8) twopi
+twopi=8.d0*atan(1.d0)
+m=ng(ax)
+allocate(ph(0:m-1,0:m-1),t(nstates,0:m-1))
+do i=0,m-1
+  do j=0,m-1
+    ph(j,i)=exp(cmplx(0.d0,-twopi*dble(mod(i*j,m))/dble(m),8))
+  end do
+end do
+select case(ax)
+case(1)
+  do i3=0,ng(3)-1
+    do i2=0,ng(2)-1
+      t(:,:)=c(:,:,i2,i3)
+      c(:,:,i2,i3)=matmul(t,ph)
+    end do
+  end do
+case(2)
+  do i3=0,ng(3)-1
+    do i1=0,ng(1)-1
+      t(:,:)=c(:,i1,:,i3)
+      c(:,i1,:,i3)=matmul(t,ph)
+    end do
+  end do
+case(3)
+  do i2=0,ng(2)-1
+    do i1=0,ng(1)-1
+      t(:,:)=c(:,i1,i2,:)
+      c(:,i1,i2,:)=matmul(t,ph)
+    end do
+  end do
+end select
+end subroutine
+
+! interpolated energy (relative to E_F, before the scissor) of window state ist at k
+real(8) function interp_e(k,ist)
+real(8), intent(in) :: k(3)
+integer, intent(in) :: ist
+integer ir,m
+real(8) twopi
+complex(8) s
+complex(8), allocatable :: p1(:),p2(:),p3(:)
+twopi=8.d0*atan(1.d0)
+allocate(p1(rmin_(1):rmax_(1)),p2(rmin_(2):rmax_(2)),p3(rmin_(3):rmax_(3)))
+do m=rmin_(1),rmax_(1)
+  p1(m)=exp(cmplx(0.d0,twopi*k(1)*m,8))
+end do
+do m=rmin_(2),rmax_(2)
+  p2(m)=exp(cmplx(0.d0,twopi*k(2)*m,8))
+end do
+do m=rmin_(3),rmax_(3)
+  p3(m)=exp(cmplx(0.d0,twopi*k(3)*m,8))
+end do
+s=0.d0
+do ir=1,nrv
+  s=s+crv(ist,ir)*p1(irv(1,ir))*p2(irv(2,ir))*p3(irv(3,ir))
+end do
+interp_e=dble(s)
+end function
+
+! interpolated bands on a check grid -> interp_grid.dat
+subroutine write_interp_grid(nc)
+integer, intent(in) :: nc(3)
+integer i1,i2,i3,u,ist
+real(8) v(3),e(nstates)
+open(newunit=u,file='interp_grid.dat',action='write',status='replace')
+write(u,'("# interpolated window bands on the ",I0,"x",I0,"x",I0," grid: i1 i2 i3, ", &
+ &"e - E_F (Ha, no scissor) of ELK states ",I0," ..",I0)') nc,nstminrf,nstmaxrf
+do i3=0,nc(3)-1
+  do i2=0,nc(2)-1
+    do i1=0,nc(1)-1
+      v(:)=dble([i1,i2,i3])/dble(nc(:))
+      do ist=1,nstates
+        e(ist)=interp_e(v,ist)
+      end do
+      write(u,'(3I5,100ES24.15E3)') i1,i2,i3,e
+    end do
+  end do
+end do
+close(u)
+write(*,'("  interpolated bands on the ",I0,"x",I0,"x",I0," grid -> interp_grid.dat")') nc
 end subroutine
 
 !----------------------------------------------------------------------
@@ -291,7 +602,13 @@ do n=1,nrand
     i3=modulo(nint(q(3)*ngridk(3)),ngridk(3))
     iq=qiq(i1,i2,i3)
     if ((iq < iqa).or.(iq > iqb)) cycle
-    ik=ikrot(qsym(i1,i2,i3),n)
+! the q = 0 cell: (n,m) and (m,n) take the grid point of the same member of the pair,
+! so that their q -> 0 head terms (1/(w + i eta) times p_ij p_ij*) cancel as on the grid
+    if (iq == iq0) then
+      ik=ikrot(qsym(i1,i2,i3),min(n,m))
+    else
+      ik=ikrot(qsym(i1,i2,i3),n)
+    end if
     ic=srand(n)+nstates*(srand(m)-1)+nstates*nstates*(ik-1)
     if (mod(ic+7919*iq,nthr) /= ithr) cycle
     t=wrand(n)*wrand(m)*df

@@ -44,6 +44,13 @@ rand_eref='ef'
 rand_band_offset=0
 eta_rand=-1.d0
 rand_mem=16.d0
+rand_npts=2000
+rand_seed=1
+rand_pmin=0.01d0
+rand_width=0.002d0
+rand_skin=0.02d0
+eig_dir=''
+rand_checkgrid(:)=0
 
 open(newunit=u,file='input.in',status='old',action='read',iostat=ios)
 if (ios /= 0) call errstop('read_input','cannot open input.in')
@@ -97,17 +104,33 @@ do
     read(u,*,err=20) drude_degtol
   ! Part 2
   case('rand_file')
-    read(u,*,err=20) rand_file
+    rand_file=read_str(u)
   case('rand_eunit')
-    read(u,*,err=20) rand_eunit
+    str=read_str(u)
+    rand_eunit=str(1:len(rand_eunit))
   case('rand_eref')
-    read(u,*,err=20) rand_eref
+    str=read_str(u)
+    rand_eref=str(1:len(rand_eref))
   case('rand_band_offset')
     read(u,*,err=20) rand_band_offset
   case('eta_rand')
     read(u,*,err=20) eta_rand
   case('rand_mem')
     read(u,*,err=20) rand_mem
+  case('rand_npts')
+    read(u,*,err=20) rand_npts
+  case('rand_seed')
+    read(u,*,err=20) rand_seed
+  case('rand_pmin')
+    read(u,*,err=20) rand_pmin
+  case('rand_width')
+    read(u,*,err=20) rand_width
+  case('rand_skin')
+    read(u,*,err=20) rand_skin
+  case('eig_dir')
+    eig_dir=read_str(u)
+  case('rand_checkgrid')
+    read(u,*,err=20) rand_checkgrid(:)
   case('')
   case default
     call warning('read_input','unknown keyword "'//trim(block)//'" ignored')
@@ -157,6 +180,10 @@ rand_eunit=lower(rand_eunit)
 rand_eref=lower(rand_eref)
 if ((trim(rand_eunit) /= 'ha').and.(trim(rand_eunit) /= 'ry')) call errstop('init', &
  'rand_eunit must be ha or ry')
+if ((rand_pmin <= 0.d0).or.(rand_pmin > 1.d0)) call errstop('init','rand_pmin must be in (0,1]')
+if ((rand_skin <= 0.d0).or.(rand_width < 0.d0)) call errstop('init', &
+ 'rand_skin must be > 0 and rand_width >= 0')
+if (rand_npts < 1) call errstop('init','rand_npts must be >= 1')
 if ((trim(rand_eref) /= 'ef').and.(trim(rand_eref) /= 'abs')) call errstop('init', &
  'rand_eref must be ef or abs')
 if ((scissor_in /= 0.d0).and.(abs(scissor_in-scissor) > 1.d-12)) then
@@ -222,6 +249,22 @@ write(*,'("  frequencies: nw =",I5,", w =",F10.6," ..",F10.6," Ha, eta =",G12.5,
  nw,w(1),w(nw),eta
 write(*,'("  E_F =",F14.10," Ha, scissor =",G12.5," Ha")') elkfermi,scissor
 end subroutine
+
+! next line of unit u as a string (list-directed input would stop at '/'):
+! leading blanks and surrounding quotes removed
+function read_str(u) result(r)
+integer, intent(in) :: u
+character(256) r
+integer ios,n
+read(u,'(A)',iostat=ios) r
+if (ios /= 0) call errstop('read_input','error reading a string value')
+r=adjustl(r)
+n=len_trim(r)
+if (n >= 2) then
+  if (((r(1:1) == "'").and.(r(n:n) == "'")).or.((r(1:1) == '"').and.(r(n:n) == '"'))) &
+   r=r(2:n-1)
+end if
+end function
 
 ! lower case copy of a string
 function lower(str) result(r)
