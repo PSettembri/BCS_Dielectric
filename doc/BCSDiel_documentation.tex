@@ -65,8 +65,9 @@ The code has two parts.
   The goal is to replace the interpolated eigenvalues with eigenvalues
   (and, later, gaps $\Delta_{\kk}$) coming from an SC-DFT calculation on the
   same random set, and to compute the BCS dielectric function.
-  Tasks 12--13 (rewritten in December 2026, Section~\ref{sec:part2}; the sampling for gapped
-  materials, task 11, and the BCS kernel are the next phases).
+  Tasks 11--13 (rewritten in December 2026, Section~\ref{sec:part2}): sampling for gapped materials
+  (task 11), SC-DFT points and gaps (task 12), and $\varepsilon^{\rm int}$ in the normal or the
+  superconducting (BCS) state (task 13).
 \end{description}
 
 The BCS prototype \code{response_functions.f90} (never compiled, Section~\ref{sec:respfun}) was removed
@@ -233,18 +234,75 @@ Occupancies are those of ELK, $f=f_{\max}\,\tilde\theta((E_F-\epsilon)/\sigma)$ 
 \code{stype} and \code{swidth}, before the scissor; pairs with
 $|\Omega(f_n-f_m)/N_k|<10^{-8}$ are skipped, the Part 1 cut.
 
-At $\qq=0$ (\code{q0mode 1}) the head and wings use $z^0_{\kk ij}$, the same sum with an extra $1/(\epsilon_n-\epsilon_m)$,
-over the pairs of \emph{different} states of the $\qq=0$ cell
-(Section~\ref{sec:q0}), with the grid point of $S^T\kk_{\min(n,m)}$ for both orderings, so that the
-$1/(\omega+i\eta)$ of the head cancels pairwise as on the grid; same-state pairs at different $\kk$ of that cell are the intraband part
-(Drude term, computed from the grid). Their $\GG=0$ row and column of VZZ, $|\mathbf p|^2/\epsilon_{ij}^2$
+At $\qq=0$ (\code{q0mode 1}) the density vertex is $\hat\qq\cdot\mathbf p_{ij}/\epsilon_v$, with $\mathbf p_{ij}$ of the grid
+point of the column and $\epsilon_v$ the \emph{vertical} energy of the pair. The random $\epsilon_n-\epsilon_m$
+belongs to two different $\kk$ (up to half a grid cell apart) and, for bands crossing $E_F$, can vanish while
+the vertical energy does not: used as it is, it made the Nb head diverge (static $2.3\times10^3$ in the normal
+state, $1.2\times10^5$ with a gap, against 111 on the grid). The grid $\epsilon_{ij}$ instead discards the
+better random energies (Si with $10^3$ energies: rms 9.0 against 4.7). For gapped materials BCSDiel uses first-order
+$\kk\cdot\mathbf p$ with the grid band velocities $\mathbf v=\mathrm{Re}\,\mathbf p_{ii}$:
+\begin{equation}
+\epsilon_v=\epsilon_n-\epsilon_m-\tfrac12(\mathbf v_i+\mathbf v_j)\cdot S^T(\kk_n-\kk_m),
+\label{eq:evert}
+\end{equation}
+the average of the vertical energies at $\kk_n$ and at $\kk_m$, antisymmetric in $(n,m)$. On Si pairs of the
+$\qq=0$ cell, against the exact vertical energy from the $10^3$ interpolation: median error 9.4 mHa
+($\epsilon_n-\epsilon_m$: 11.1; grid $\epsilon_{ij}$: 21.7; the opposite sign of the correction: 16.6).
+In a metal Eq.~(\ref{eq:evert}) fails: for two bands crossing $E_F$, $\epsilon_n-\epsilon_m$ is small while the
+correction $\mathbf v\cdot\Delta\kk$ is of order 0.1 Ha over half a cell, so $\epsilon_v$ is spread through zero and the
+$1/\epsilon_v^2$ head diverges (Nb: static head $1.7\times10^5$). There the grid $\epsilon_{ij}$ of the column is used,
+consistent with the grid matrix element $\mathbf p_{ij}$. The choice is \code{rand_q0vertex}: 1 Eq.~(\ref{eq:evert}),
+0 grid $\epsilon_{ij}$, $-1$ (default) automatic, 0 if a window band has grid energies on both sides of $E_F$
+(beyond $10^{-4}$ Ha), 1 otherwise.
+The wings use $z^0=\sum K_{nm}/\epsilon_v$, the head the density form
+$-\sum K_{nm}|\hat\qq\cdot\mathbf p_{ij}|^2/\epsilon_v^2$, over the pairs of \emph{different} states with
+$|\epsilon_v|\ge$ \code{drude_degtol} (Section~\ref{sec:q0}).
+Both orderings use the grid point of $S^T\kk_{\min(n,m)}$, so that the $1/(\omega+i\eta)$ parts cancel
+pairwise ($\mathrm{Im}\,\varepsilon(\omega\to0)=0$ in the normal state) and, on the grid ($\kk_n=\kk_m$,
+$\epsilon_v=\epsilon_{ij}$), the head equals that of Part 1, whose ELK form $K/(\epsilon_{ij}(\omega+i\eta))$ is
+the density form once $(i,j)$ and $(j,i)$ are summed. Points moved off the grid with the grid energies kept
+(the jittered test) are exact only for $\qq\neq0$: Eq.~(\ref{eq:evert}) then corrects a dispersion they do not have.
+Same-state pairs at different $\kk$ of that cell, and pairs with $|\epsilon_v|<$ \code{drude_degtol}, are the
+intraband part (Drude term, computed from the grid). Their $\GG=0$ row and column of VZZ, $|\mathbf p|^2/\epsilon_{ij}^2$
 with $\epsilon_{ij}=0$, is not finite and is set to zero (replaced by the head and wings with \code{q0mode 1}).
 
-\paragraph{Target: BCS response.}\paragraph{Target: BCS response.}
-In the BCS case each normal state $\epsilon_{n}$ is replaced by quasiparticle
-energies $\pm E_n=\pm\sqrt{\xi_n^2+\Delta_n^2}$ with coherence factors
-$u_n^2,v_n^2,u_nv_n$, giving the four (eight) terms prototyped in
-\code{response_functions.f90} (Section~\ref{sec:respfun}).
+\paragraph{BCS response (task 13 with \code{rand_gap_file}).}
+Each random point carries a gap $\Delta_n$ (\code{gap_of_k.dat}, same order as \code{rand_file}).
+With $\xi_n=\epsilon_n-E_F$, $E_n=\sqrt{\xi_n^2+\Delta_n^2}$, $u_n^2,v_n^2=\frac12(1\pm\xi_n/E_n)$ and
+$u_nv_n=\Delta_n/2E_n$, the Nambu bubble with the density vertex $\tau_3$ gives four branches
+$s,s'=\pm1$ per pair,
+\begin{equation}
+K_{ss'}(\omega)=\frac{f(sE_n)-f(s'E_m)}{\omega+sE_n-s'E_m+i\eta},\qquad
+C_{ss'}=\begin{cases}(u_nu_m-v_nv_m)^2 & ss'=+1\\ (u_nv_m+v_nu_m)^2 & ss'=-1\end{cases}
+\label{eq:bcsbranch}
+\end{equation}
+($f$: Fermi--Dirac per spin at \code{bcs_temp}). These are the coherence factors of case I
+(density, signed $\Delta$); case II (\code{bcs_coherence 2}) has $(uu'+vv')^2$, $(uv'-vu')^2$ and
+$|\Delta|$, like the prototype \code{response_functions.f90} (Section~\ref{sec:respfun}).
+All branches use the grid matrix element of $(n,m)$: the Nambu hole states are the time-reversed
+partners of the electron states.
+
+Branch $(-s,-s')$ of $(n,m)$ is branch $(s',s)$ of the reversed pair $(m,n)$, which lies at $-\qq$ with the
+complex-conjugate matrix element. By the reciprocity $\chi_{\GG\Gp}(\qq)=\chi_{-\Gp,-\GG}(-\qq)$ of a
+time-reversal invariant crystal (nonmagnetic, no spin--orbit), it can be counted as branch $(s,s')$ of
+$(n,m)$ itself. Each ordered pair therefore keeps, with $\sigma=\mathrm{sign}\,\xi$,
+\begin{equation}
+K^{\rm BCS}_{nm}=n_{\rm occ}\Big[C_{\sigma_n\sigma_m}K_{\sigma_n\sigma_m}
++\tfrac12C_{\sigma_n,-\sigma_m}\big(K_{\sigma_n,-\sigma_m}+K_{-\sigma_n,\sigma_m}\big)\Big]
+\label{eq:bcskernel}
+\end{equation}
+($n_{\rm occ}=2$) in place of $f_n-f_m$ over $\omega+\epsilon_n-\epsilon_m+i\eta$ in Eq.~(\ref{eq:chi0mc}).
+For $\Delta=0$ only the first term survives and it is the normal-state term, pair by pair. The
+matrix product, the folding of the pairs and the normalisation are unchanged.
+
+Branches with $|n_{\rm occ}C\,\Delta f|$ below the Part 1 cut are dropped. In the superconducting state,
+pairs far from $E_F$ still contribute through pair creation with weight
+$\sim(\Delta/2E)^2$, so almost every pair is kept.
+
+At $\qq=0$ the head and wings are those of the normal state with $K^{\rm BCS}_{nm}$ (density form, vertical
+$\epsilon_v$). Same-state pairs of the $\qq=0$ cell are left out, as in the normal state; in a clean
+superconductor their weight goes to the superfluid $\delta(\omega)$, so no Drude term should be added
+(\code{drude} \code{.false.}).
 
 %=====================================================================
 \section{The modified ELK (elk-9.5.14\_mod)}
@@ -408,6 +466,12 @@ Keyword & Default & Meaning \\
 \code{rand_seed} & 1 & task 11: seed of the random numbers \\
 \code{eig_dir} & none & task 11: directory of a denser ELK eigenvalue-only run (\code{VARIABLES.OUT}, \code{EVALSV.OUT}, same lattice, \code{vkloff} 0) whose eigenvalues, relative to its $E_F$, are interpolated instead of the main grid's \\
 \code{rand_checkgrid} & 0 0 0 & task 11: if set, the interpolated bands on this grid are written to \code{interp_grid.dat} \\
+\code{rand_gap_file} & none & superconducting state: file with one line \code{energy Delta} per point of \code{rand_file}, same order, unit \code{rand_eunit} (header line starting with \code{\#}); the energies are checked against \code{rand_file} \\
+\code{bcs_temp} & required & temperature (K) of the Fermi--Dirac factors of the quasiparticles (0: step) \\
+\code{bcs_coherence} & 1 & 1: case I (density, signed $\Delta$); 2: case II ($|\Delta|$, as the prototype) \\
+\code{bcs_gap_scale} & 1 & factor applied to every $\Delta$ (0: the normal-state limit, used for testing) \\
+\code{rand_q0vertex} & $-1$ & task 13, $\qq=0$ cell: vertical energy of the vertex; 1 velocity-corrected
+  (Eq.~(\ref{eq:evert})), 0 grid $\epsilon_{ij}$, $-1$ automatic (0 if a window band crosses $E_F$ on the grid) \\
 \bottomrule
 \end{longtable}
 
@@ -430,7 +494,7 @@ Task & Routine & Action \\
 10 & \code{task_combine} & Eq.~(\ref{eq:split}) with ELK $\varepsilon^{\rm ext}$ and $\varepsilon^{\rm int}$ (in memory, or from \code{EPS/eps_gg1_*.dat}), inversion, \code{epsgg_total_frominverse.dat}, LFE histogram \\
 \midrule
 11 & \code{task_sample} & gapped materials: Fourier interpolation of the window bands, Saxon--Woods sampling; writes \code{rand_file} (Ha, relative to $E_F$, band = ELK state) and keeps the points (task 12 not needed) \\
-12 & \code{task_read_random} & read \code{rand_file}: window points, units, offset, occupancies, weights renormalised per state \\
+12 & \code{task_read_random} & read \code{rand_file} (and \code{rand_gap_file}): window points, units, offset, occupancies or quasiparticles, weights renormalised per state \\
 13 & \code{task_epsint_random} & $\varepsilon^{\rm int}$ from the random points, Eq.~(\ref{eq:chi0mc}) (needs tasks 1 and 12); tasks 2--10 then use it instead of the grid $\varepsilon^{\rm int}$ \\
 \bottomrule
 \end{longtable}
@@ -638,7 +702,8 @@ It uses fields that do not exist (\texttt{el\%npoints}, \texttt{el\%ekf},
 uninitialised. It is a sketch to be rewritten on top of a validated Part 2.
 Its coherence factors are those of BCS case II, $(uu'+vv')^2$ and $(uv'-vu')^2$, with $|\Delta|$; the
 density response (case I) has $(uu'-vv')^2$ and $(uv'+vu')^2$ with the signed $\Delta$. Both will be
-available (input switch, case I by default). The file was removed in December 2026 (git history).
+available: \code{bcs_coherence}, case I by default (Eq.~(\ref{eq:bcskernel})). The file was removed in
+December 2026 (git history).
 
 %=====================================================================
 \section{Findings from the code review}
@@ -975,14 +1040,39 @@ The occupancies of the random points use $E_F$: BCSDiel now takes the 14-digit \
   (\code{tests/Si_444_elk11/plots/part2_cmp.png}).
   \begin{itemize}[nosep]
   \item Part 1 on $4^3$: rms difference 15.9, static $\varepsilon=23.2$ (reference 12.9).
-  \item Random points with $4^3$ matrix elements and energies from $4^3$: rms 10.7, static 21.8.
-  \item The same with energies from $10^3$: rms 4.5, static 14.8.
+  \item Random points with $4^3$ matrix elements and energies from $4^3$: rms 11.0, static 22.1.
+  \item The same with energies from $10^3$: rms 4.7, static 14.9.
   \end{itemize}
   Better band energies are therefore the main gain. The remaining smoothing of the $E_1$/$E_2$ structure comes
   from the $\qq=0$ cell of the $4^3$ grid, where pairs up to 1/8 of the zone apart count as vertical transitions.
 \item In the $\qq=0$ cell, the orderings $(n,m)$ and $(m,n)$ must use the grid point of the same member of the pair.
   Otherwise their $1/(\omega+i\eta)$ head terms, with $\mathbf p$ at two different grid points, do not cancel,
   and Im$\,\varepsilon(\omega\to0)\neq0$ (it was $-1.0$ before this rule).
+\item These use the vertex of Eq.~(\ref{eq:evert}) (automatic choice for Si). With the grid $\epsilon_{ij}$
+  (\code{rand_q0vertex 0}) the $10^3$-energy run degrades to rms 9.0, static 18.9; with the random
+  $\epsilon_n-\epsilon_m$ it was rms 4.5, static 14.8, but that form diverges for metals.
+\end{itemize}
+
+\paragraph{Superconducting state (BCS kernel), Nb.}
+\code{tests/Nb_elk11} (README there): ELK 8$\times$8$\times$8, PBE, the SC-DFT lattice, window states 5--9,
+19 $\GG$, $\omega$ from 0 to 2 mHa; the full SC-DFT set (52274 points in the window, $2.7\times10^9$ pairs,
+8--11 min on 14 threads), $\eta=5\times10^{-6}$ Ha.
+\begin{itemize}[nosep]
+\item $\Delta=0$ limit: \code{bcs_gap_scale 0} with $k_BT=$ swidth reproduces the normal state bit for bit.
+\item Independent Python reference with random signed gaps on Si: $3.2\times10^{-15}$ (case I), $2.2\times10^{-15}$ (case II).
+\item Constant $\Delta=7\times10^{-5}$ Ha at $T=0$: below $2\Delta=3.81$ meV, Im$\,\varepsilon$ is only the Lorentzian
+  tail of the edge; the onset is at $2\Delta$, with the case I enhancement above it.
+\item SC-DFT $\Delta(\kk)$, $T=1$ K: case I rises from $\sim$1.5 meV, mostly 4.5--6 meV ($2\Delta$ varies from 1.3 to 7 meV
+  over the Fermi surface) and lies above the normal state from 5 to 12 meV; case II stays suppressed up to $\sim$6 meV
+  and rises continuously (coherence factor zero at threshold). Static Re$\,\varepsilon$ changes by less than 1\%
+  (\code{tests/Nb_elk11/plots/nb_bcs_q2.png}).
+\item $\qq=0$ head (grid $\epsilon_{ij}$ vertex, automatic for Nb): static 796 (normal), 779 (constant $\Delta$),
+  777 (case I), 770 (case II); Im$\,\varepsilon$ at 2 meV 0.79, 0.20, 0.13, 0.06, with the same trends as at $\qq\neq0$.
+  The Drude part is not modified by the gap (open item).
+\item The SC-DFT energies lie on a mesh (spacing $\sim$0.5 meV at 4 meV from $E_F$): with $\eta=5\times10^{-6}$ Ha the
+  normal state oscillates with that period; $\eta\gtrsim2\times10^{-5}$ Ha smooths it.
+\item The rows and columns readings of the \code{sym.dat} lattice differ by a cubic rotation, $(x,y,z)\to(z,-x,-y)$,
+  and give identical SC-DFT$-$ELK energy differences; the band offset is 0 (4s and 4p are bands in both codes).
 \end{itemize}
 
 \subsection{Part 2 (random sampling)}
@@ -1020,7 +1110,9 @@ P2-7 & M & \textbf{Off-diagonal $\GG$ rotation.} \code{eps_gg1_rand} uses \code{
 without the non-symmorphic phase factor (same as P2-5). Diagonal elements are unaffected. \\
 P2-8 & M & Matrix elements are taken at the nearest grid $(\kk,\qq)$ (INFO item 3). The $\qq=0$ cell uses
 the head/wings of Eq.~(\ref{eq:head}) evaluated with DFT $\epsilon_{ij}$ on the grid, inconsistent with the
-interpolated $\epsilon_{nm}$; intraband pairs with small $|\qq_{nm}|$ fall in this cell. \\
+interpolated $\epsilon_{nm}$; intraband pairs with small $|\qq_{nm}|$ fall in this cell.
+\textit{[Superseded: the vertex uses a vertical energy (Eq.~(\ref{eq:evert}), or the grid $\epsilon_{ij}$ for metals), the kernel the random energies,
+Section~\ref{sec:part2}.]} \\
 P2-9 & M & Memory/time: \code{ikmap} and \code{igmap} are $N_{\rm tot}^2(2+n_G)$ integers
 ($\approx 0.4\,(2+n_G)$~GB for $N_{\rm tot}=10^4$); the pair loop is $O(N_{\rm tot}^2 n_G^2 n_\omega)$.
 The maps can be computed on the fly. The cut \code{abs(t1)<1e-8} applies to $\Omega\,w_nw_m\Delta f$, which is
@@ -1054,8 +1146,8 @@ together with storing $\mathbf p_{ij}$ for Part 2.
 
 \subsection{Part 2}
 Done (Section~\ref{sec:part2}): estimator Eq.~(\ref{eq:chi0mc}), \code{rand_file} interface, $\qq=0$
-head and wings, sampling for gapped materials (task 11), validation. Next: the BCS kernel
-(gap file, temperature, four quasiparticle branches, coherence factors of case I or II) and the Nb test
-with the SC-DFT output.
+head and wings, sampling for gapped materials (task 11), the BCS kernel (gap file, temperature, four
+quasiparticle branches, coherence factors of case I or II), validation, and the Nb test with the
+SC-DFT output (Section~\ref{sec:part2}).
 
 \end{document}
