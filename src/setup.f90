@@ -51,6 +51,11 @@ rand_width=0.002d0
 rand_skin=0.02d0
 eig_dir=''
 rand_checkgrid(:)=0
+rand_gap_file=''
+bcs_temp=-1.d0
+bcs_coherence=1
+bcs_gap_scale=1.d0
+rand_q0vertex=-1
 
 open(newunit=u,file='input.in',status='old',action='read',iostat=ios)
 if (ios /= 0) call errstop('read_input','cannot open input.in')
@@ -131,6 +136,16 @@ do
     eig_dir=read_str(u)
   case('rand_checkgrid')
     read(u,*,err=20) rand_checkgrid(:)
+  case('rand_gap_file')
+    rand_gap_file=read_str(u)
+  case('bcs_temp')
+    read(u,*,err=20) bcs_temp
+  case('bcs_coherence')
+    read(u,*,err=20) bcs_coherence
+  case('bcs_gap_scale')
+    read(u,*,err=20) bcs_gap_scale
+  case('rand_q0vertex')
+    read(u,*,err=20) rand_q0vertex
   case('')
   case default
     call warning('read_input','unknown keyword "'//trim(block)//'" ignored')
@@ -186,6 +201,14 @@ if ((rand_skin <= 0.d0).or.(rand_width < 0.d0)) call errstop('init', &
 if (rand_npts < 1) call errstop('init','rand_npts must be >= 1')
 if ((trim(rand_eref) /= 'ef').and.(trim(rand_eref) /= 'abs')) call errstop('init', &
  'rand_eref must be ef or abs')
+if ((rand_q0vertex < -1).or.(rand_q0vertex > 1)) call errstop('init', &
+ 'rand_q0vertex must be -1 (auto), 0 (grid e_ij) or 1 (velocity-corrected)')
+if (len_trim(rand_gap_file) > 0) then
+  if (bcs_temp < 0.d0) call errstop('init','rand_gap_file given: set bcs_temp (K)')
+  if ((bcs_coherence /= 1).and.(bcs_coherence /= 2)) call errstop('init', &
+   'bcs_coherence must be 1 (case I, density) or 2 (case II)')
+  if (abs(scissor) > 1.d-12) call errstop('init','the BCS kernel needs scissor = 0')
+end if
 if ((scissor_in /= 0.d0).and.(abs(scissor_in-scissor) > 1.d-12)) then
   call warning('init','scissor in input.in ignored: the scissor of the ELK run '// &
    '(VARIABLES.OUT) is used, consistently with the VZZ matrix elements')

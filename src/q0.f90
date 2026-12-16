@@ -87,7 +87,7 @@ end subroutine
 ! window part: replace row and column G = 0 of eps_int(q=0) by the projected
 ! 3 x 3 head and Cartesian wings, and add the Drude term
 !======================================================================
-subroutine q0_int(eps,z0,act,etah)
+subroutine q0_int(eps,z0,act,etah,zh)
 complex(8), intent(inout) :: eps(ngrf,ngrf,nw)
 ! z0(iw,ic) = sum over the pairs of column ic = (i,j,k) of
 !   (Omega/N_k) (f_i - f_j) / (w + e_ij + i eta) / e_ij
@@ -96,6 +96,10 @@ complex(8), intent(in) :: z0(nw,nstates*nstates*nkptnr)
 logical, intent(in) :: act(nstates*nstates*nkptnr)
 ! broadening of the 1/(w + i eta) factor of the head (that of z0)
 real(8), intent(in) :: etah
+! optional head weights replacing z0/(w + i eta): the density form
+! -(Omega/N_k) K_ij(w) / e_ij^2, for kernels other than the normal-state one (BCS);
+! both forms agree once (i,j) and (j,i) are summed
+complex(8), intent(in), optional :: zh(nw,nstates*nstates*nkptnr)
 integer ik,ist,jst,iw,ic
 real(8) fp,sfp
 complex(8) qp,z1
@@ -116,7 +120,11 @@ do ik=1,nkptnr
 ! q^.p with p = pmat/Omega
       qp=dot_product(q0dir,pq0(:,ist,jst,ik))/omega
       z1=-fp*abs(qp)**2
-      h(:)=h(:)+z0(:,ic)/cmplx(w(:),etah,8)*z1
+      if (present(zh)) then
+        h(:)=h(:)+zh(:,ic)*z1
+      else
+        h(:)=h(:)+z0(:,ic)/cmplx(w(:),etah,8)*z1
+      end if
       do iw=1,nw
         wu(2:,iw)=wu(2:,iw)+z0(iw,ic)*(-sfp)*qp*conjg(sq0(2:,ist,jst,ik))
         wl(2:,iw)=wl(2:,iw)+z0(iw,ic)*(-sfp)*conjg(qp)*sq0(2:,ist,jst,ik)

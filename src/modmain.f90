@@ -83,6 +83,18 @@ real(8) rand_pmin,rand_width,rand_skin
 character(256) eig_dir
 ! optional grid on which the interpolated bands are written (interp_grid.dat)
 integer rand_checkgrid(3)
+! superconducting state (BCS kernel of task 13): gap file, one line per point of
+! rand_file in the same order, 'energy  Delta' (energy unit rand_eunit, '' = normal
+! state); temperature (K); coherence factors 1 = case I (density, signed Delta),
+! 2 = case II (|Delta|); factor applied to every Delta (0: normal-state limit)
+character(256) rand_gap_file
+real(8) bcs_temp
+integer bcs_coherence
+real(8) bcs_gap_scale
+! Part 2, q = 0 head/wings: vertical energy of the vertex q.p_ij/e of a random pair;
+! 0 = grid e_ij of the grid point, 1 = velocity-corrected e_n - e_m - v.(k_n - k_m),
+! -1 (default) = 1 if no window band crosses E_F on the grid (gapped), else 0 (metal)
+integer rand_q0vertex
 
 !------------------------- crystal symmetries (lattice coordinates)
 integer nsymcrys

@@ -193,14 +193,15 @@ b(:,np)=b(:,ic)
 end subroutine
 
 ! q = 0: 3 x 3 head and Cartesian wings projected on q0dir, Drude term (q0mode 1)
-subroutine epsint_q0(z0,act0,etah)
+subroutine epsint_q0(z0,act0,etah,zh)
 complex(8), intent(in) :: z0(nw,nstates*nstates*nkptnr)
 logical, intent(in) :: act0(nstates*nstates*nkptnr)
 real(8), intent(in) :: etah
+complex(8), intent(in), optional :: zh(nw,nstates*nstates*nkptnr)
 integer iq
 iq=iq_gamma()
 if (iq == 0) call errstop('epsint_q0','q = 0 not in the q-point set')
-call q0_int(epsint(:,:,:,iq),z0,act0,etah)
+call q0_int(epsint(:,:,:,iq),z0,act0,etah,zh)
 end subroutine
 
 subroutine epsint_done(label)

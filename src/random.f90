@@ -19,15 +19,42 @@
 ! If the random points are the grid points (w = 1/N_k, ELK energies), z equals the
 ! Part 1 weights and eps_int is identical.
 !
-! q = 0 (q0mode 1): the head and wings use z0 = the same sum with an extra 1/e_nm,
-! over the pairs of DIFFERENT window states in the q = 0 cell (same-state pairs are
-! the intraband part, given by the Drude term of the grid). In the q = 0 cell both
-! orderings (n,m), (m,n) use the grid point of min(n,m): the 1/(w + i eta) of the head
-! then cancels pairwise, as on the grid (otherwise Im eps(w -> 0) /= 0).
+! q = 0 (q0mode 1): the density vertex is q.p_ij/e_v with p_ij of the grid point ik and
+! e_v the VERTICAL energy of the pair: e_n - e_m belongs to two different k (k_n, k_m
+! up to half a grid cell apart) and, for bands crossing E_F, can vanish while the
+! vertical energy does not (the head then diverges). First order in k.p, with the band
+! velocities v = p_ii of the grid (rotated frame of ik):
+!   e_v = e_n - e_m - (v_i + v_j)/2 . (k_n - k_m)
+! (vertical energy at k_n and at k_m, averaged: antisymmetric in (n,m)). This holds for
+! gapped materials; in a metal v.(k_n - k_m) (~0.1 Ha over half a cell) spreads e_v of
+! two bands crossing E_F through zero and the 1/e_v^2 head diverges, so there the grid
+! e_ij of the column is used (rand_q0vertex: 1, 0, or -1 = automatic). Wings:
+! z0 = sum K_nm / e_v; head (density form): zh = -sum K_nm / e_v^2 (e_v or e_ij). Same
+! state, or with |e_v| < drude_degtol, are the intraband part (Drude term of the grid,
+! as in Part 1). In the q = 0 cell both
+! orderings (n,m), (m,n) use the grid point of min(n,m), so that on the grid the head
+! is exactly that of Part 1 (whose ELK form K/(e (w + i eta)) equals the density form
+! once (n,m) and (m,n) are summed).
 !
 ! Occupancies: ELK smearing (stype, swidth of VARIABLES.OUT) of the energy relative
 ! to E_F, before the scissor, as ELK OCCSV. Pairs with |f_n - f_m| < 1e-8 N_k/Omega
 ! are skipped (the Part 1 cut |Omega (f_i-f_j)/N_k| < 1e-8).
+!
+! Superconducting state (rand_gap_file): xi = e - E_F, E = sqrt(xi^2 + Delta^2),
+! u^2, v^2 = (1 +- xi/E)/2, uv = Delta/2E. The Nambu bubble with the density vertex
+! gives four branches s,s' = +-1 per pair,
+!   K_ss' = (f(s E_n) - f(s' E_m)) / (w + s E_n - s' E_m + i eta)   (f: Fermi-Dirac, T)
+! with coherence factor C_ss' = (uu'-vv')^2 (ss' = +1), (uv'+vu')^2 (ss' = -1), signed
+! Delta (case I, density); case II: (uu'+vv')^2, (uv'-vu')^2, |Delta|. All branches use
+! the matrix element of (n,m) (the Nambu hole states are the time-reversed partners).
+! Branch (-s,-s') of (n,m) equals branch (s',s) of the reversed pair (m,n), which lies
+! at -q with the complex-conjugate matrix element (VZZ(q)[G,G'] -> VZZ(-q)[-G,-G']*);
+! by the reciprocity chi(q,G,G') = chi(-q,-G',-G) of a time-reversal invariant crystal
+! (nonmagnetic, no spin-orbit) it can be counted as branch (s,s') of (n,m) itself. With
+! sigma = sign(xi), each ordered pair therefore keeps branch (sigma_n,sigma_m), half of
+! each mixed branch, and drops (-sigma_n,-sigma_m):
+!   K_nm = occmax [ C K_(sn,sm) + C'/2 (K_(sn,-sm) + K_(-sn,sm)) ]
+! which is the normal-state term pair by pair when Delta = 0.
 !
 ! Tasks:  12  read the random points (rand_file)
 !         13  eps_int from the random points (replaces task 2-10's grid eps_int)
@@ -48,6 +75,15 @@ public :: task_sample, task_read_random, task_epsint_random
 integer :: nrand=0
 real(8), allocatable :: krand(:,:),erand(:),frand(:),wrand(:)
 integer, allocatable :: srand(:)
+! superconducting state: gap (Ha, times bcs_gap_scale), quasiparticle energy E, u, v,
+! sign of xi, f(+E) and f(-E) per spin (qf(1,:), qf(2,:))
+logical :: lbcs=.false.
+! q = 0 vertex: velocity-corrected vertical energy (else grid e_ij), see rand_q0vertex
+logical :: lvel=.true.
+real(8), allocatable :: drand(:),qe(:),qu(:),qv(:),qf(:,:)
+integer, allocatable :: qs(:)
+! Boltzmann constant (Ha/K, CODATA 2018)
+real(8), parameter :: kboltz=3.166811563455546d-6
 ! Fourier interpolation of the window bands: R-vectors (integer lattice
 ! coordinates, Wigner-Seitz images included), coefficients, bounds of irv
 integer :: nrv=0
@@ -61,12 +97,14 @@ contains
 ! task 12: read rand_file
 !======================================================================
 subroutine task_read_random
-integer u,ios,n,i,j,ib,ist,nskip
-real(8) v(3),e,wt,fac
-real(8), allocatable :: k0(:,:),e0(:),w0(:)
+integer u,ug,ios,n,i,j,ib,ist,nskip
+real(8) v(3),e,wt,fac,eg,dg
+real(8), allocatable :: k0(:,:),e0(:),w0(:),d0(:)
 integer, allocatable :: s0(:)
+logical lgap
 character(512) line,msg
 call check_grids()
+lgap=(len_trim(rand_gap_file) > 0)
 open(newunit=u,file=trim(rand_file),status='old',action='read',iostat=ios)
 if (ios /= 0) call errstop('read_random','cannot open '//trim(rand_file))
 ! header: '# N ...'
@@ -77,7 +115,15 @@ if ((ios /= 0).or.(j == 0)) call errstop('read_random',trim(rand_file)// &
 read(line(j+1:),*,iostat=ios) n
 if ((ios /= 0).or.(n < 1)) call errstop('read_random',trim(rand_file)// &
  ': cannot read the number of points from the header')
-allocate(k0(3,n),e0(n),w0(n),s0(n))
+allocate(k0(3,n),e0(n),w0(n),s0(n),d0(n))
+if (lgap) then
+  open(newunit=ug,file=trim(rand_gap_file),status='old',action='read',iostat=ios)
+  if (ios /= 0) call errstop('read_random','cannot open '//trim(rand_gap_file))
+  read(ug,'(A)',iostat=ios) line
+  if ((ios /= 0).or.(index(line,'#') == 0)) call errstop('read_random', &
+   trim(rand_gap_file)//': the first line must be a "#" header')
+  write(*,'("  gap file ",A,", header: ",A)') trim(rand_gap_file),trim(adjustl(line))
+end if
 fac=1.d0
 if (trim(rand_eunit) == 'ry') fac=0.5d0
 nskip=0
@@ -87,6 +133,19 @@ do i=1,n
   if (ios /= 0) then
     write(msg,'(A,": read error at point ",I0," of ",I0)') trim(rand_file),i,n
     call errstop('read_random',trim(msg))
+  end if
+! gap of the same point: 'energy  Delta', energy checked against rand_file
+  if (lgap) then
+    read(ug,*,iostat=ios) eg,dg
+    if (ios /= 0) then
+      write(msg,'(A,": read error at point ",I0," of ",I0)') trim(rand_gap_file),i,n
+      call errstop('read_random',trim(msg))
+    end if
+    if (abs(eg-e) > 1.d-6*max(1.d0,abs(e))) then
+      write(msg,'(A,": energy of point ",I0," (",G16.9,") differs from ",A," (",G16.9,")")') &
+       trim(rand_gap_file),i,eg,trim(rand_file),e
+      call errstop('read_random',trim(msg))
+    end if
   end if
 ! window state index
   ist=ib+rand_band_offset-nstminrf+1
@@ -101,23 +160,31 @@ do i=1,n
   if (trim(rand_eref) == 'ef') e0(j)=e0(j)+elkfermi
   w0(j)=wt
   s0(j)=ist
+  if (lgap) d0(j)=fac*dg
 end do
 close(u)
+if (lgap) close(ug)
 write(*,'("  ",A,": ",I0," points read, ",I0," in the window, ",I0," outside skipped")') &
  trim(rand_file),n,j,nskip
 write(*,'("  energy unit ",A,", reference ",A,", ELK state = band + ",I0)') &
  trim(rand_eunit),trim(rand_eref),rand_band_offset
-call set_points(j,k0,e0,w0,s0)
+if (lgap) then
+  call set_points(j,k0,e0,w0,s0,d0)
+else
+  call set_points(j,k0,e0,w0,s0)
+end if
 end subroutine
 
 !----------------------------------------------------------------------
 ! store the random points of the window: k (lattice coordinates, any cell),
 ! e (Ha, same zero as ELK, before the scissor), weights, window state index
 !----------------------------------------------------------------------
-subroutine set_points(n,k0,e0,w0,s0)
+subroutine set_points(n,k0,e0,w0,s0,d0)
 integer, intent(in) :: n
 real(8), intent(in) :: k0(3,n),e0(n),w0(n)
 integer, intent(in) :: s0(n)
+! gap of every point (Ha): superconducting state
+real(8), intent(in), optional :: d0(n)
 integer i,ist
 integer, allocatable :: cnt(:)
 real(8), allocatable :: wsum(:)
@@ -155,6 +222,9 @@ end do
 do i=1,nrand
   wrand(i)=wrand(i)/wsum(srand(i))
 end do
+lbcs=present(d0)
+if (allocated(drand)) deallocate(drand,qe,qu,qv,qf,qs)
+if (lbcs) call set_bcs(d0)
 do ist=1,nstates
   write(*,'("    state ",I4,": ",I8," points, e - E_F = ",F12.6," .. ",F12.6," Ha")') &
    ist+nstminrf-1,cnt(ist),minval(erand,mask=(srand == ist))-elkfermi, &
@@ -469,6 +539,159 @@ do iq=1,nqpt
 end do
 end subroutine
 
+!----------------------------------------------------------------------
+! quasiparticles of the random points (superconducting state)
+!----------------------------------------------------------------------
+subroutine set_bcs(d0)
+real(8), intent(in) :: d0(nrand)
+integer i,nf
+real(8) xi,d,e,kt,dmed
+real(8), allocatable :: a(:)
+allocate(drand(nrand),qe(nrand),qu(nrand),qv(nrand),qf(2,nrand),qs(nrand))
+kt=kboltz*bcs_temp
+do i=1,nrand
+  drand(i)=bcs_gap_scale*d0(i)
+  xi=erand(i)-elkfermi
+  d=drand(i)
+  if (bcs_coherence == 2) d=abs(d)
+  e=sqrt(xi**2+d**2)
+  qe(i)=e
+  if (e < 1.d-14) then
+    qu(i)=1.d0
+    qv(i)=0.d0
+  else
+    qu(i)=sqrt(max(0.d0,0.5d0*(1.d0+xi/e)))
+    qv(i)=sign(sqrt(max(0.d0,0.5d0*(1.d0-xi/e))),d)
+  end if
+  qs(i)=1
+  if (xi < 0.d0) qs(i)=-1
+  qf(1,i)=fd(e,kt)
+  qf(2,i)=fd(-e,kt)
+! normal-state occupancy at the same temperature (not used by the BCS kernel)
+  frand(i)=occmax*fd(xi,kt)
+end do
+! gap statistics near E_F
+allocate(a(nrand))
+nf=0
+do i=1,nrand
+  if (abs(erand(i)-elkfermi) < 1.d-3) then
+    nf=nf+1
+    a(nf)=abs(drand(i))
+  end if
+end do
+dmed=0.d0
+if (nf > 0) then
+  call sort_real(a(1:nf))
+  dmed=a((nf+1)/2)
+end if
+write(*,'("  superconducting state: T = ",G12.5," K (k_B T = ",G12.5," Ha), coherence case ",&
+ &I0,", gap scale ",G10.4)') bcs_temp,kt,bcs_coherence,bcs_gap_scale
+write(*,'("    Delta (Ha): ",G12.5," .. ",G12.5,"; median |Delta| of the ",I0, &
+ &" points with |xi| < 1 mHa: ",G12.5," (2|Delta| = ",G12.5," Ha)")') &
+ minval(drand),maxval(drand),nf,dmed,2.d0*dmed
+end subroutine
+
+! Fermi-Dirac per spin at k_B T = kt (ELK stheta, stype 3, so that Delta = 0 at
+! kt = swidth reproduces the normal-state occupancies exactly); kt = 0: step
+real(8) function fd(x,kt)
+real(8), intent(in) :: x,kt
+if (kt > 0.d0) then
+  fd=stheta(3,-x/kt)
+else if (x < 0.d0) then
+  fd=1.d0
+else if (x > 0.d0) then
+  fd=0.d0
+else
+  fd=0.5d0
+end if
+end function
+
+! heap sort of a real array, ascending
+subroutine sort_real(a)
+real(8), intent(inout) :: a(:)
+integer n,i,j,l,ir
+real(8) t
+n=size(a)
+if (n < 2) return
+l=n/2+1
+ir=n
+do
+  if (l > 1) then
+    l=l-1
+    t=a(l)
+  else
+    t=a(ir)
+    a(ir)=a(1)
+    ir=ir-1
+    if (ir == 1) then
+      a(1)=t
+      return
+    end if
+  end if
+  i=l
+  j=l+l
+  do while (j <= ir)
+    if (j < ir) then
+      if (a(j) < a(j+1)) j=j+1
+    end if
+    if (t < a(j)) then
+      a(i)=a(j)
+      i=j
+      j=j+j
+    else
+      j=ir+1
+    end if
+  end do
+  a(i)=t
+end do
+end subroutine
+
+!----------------------------------------------------------------------
+! BCS kernel of the ordered pair (n,m): nb branches with weight tb (occmax C df,
+! times 1/2 for the mixed branches) and energy eb (w + eb + i eta in the denominator);
+! branches with |tb| < cut are dropped
+!----------------------------------------------------------------------
+subroutine bcs_pair(n,m,cut,nb,tb,eb)
+integer, intent(in) :: n,m
+real(8), intent(in) :: cut
+integer, intent(out) :: nb
+real(8), intent(out) :: tb(3),eb(3)
+real(8) c1,c2,ca,cb
+integer sn,sm
+if (bcs_coherence == 1) then
+  c1=(qu(n)*qu(m)-qv(n)*qv(m))**2
+  c2=(qu(n)*qv(m)+qv(n)*qu(m))**2
+else
+  c1=(qu(n)*qu(m)+qv(n)*qv(m))**2
+  c2=(qu(n)*qv(m)-qv(n)*qu(m))**2
+end if
+sn=qs(n)
+sm=qs(m)
+! C of branch (sn,sm): c1 if sn sm = +1; the mixed branches have the other one
+if (sn*sm > 0) then
+  ca=c1
+  cb=c2
+else
+  ca=c2
+  cb=c1
+end if
+nb=0
+call branch(sn,sm,ca)
+call branch(sn,-sm,0.5d0*cb)
+call branch(-sn,sm,0.5d0*cb)
+contains
+subroutine branch(s,sp,c)
+integer, intent(in) :: s,sp
+real(8), intent(in) :: c
+real(8) t
+t=occmax*c*(qf((3-s)/2,n)-qf((3-sp)/2,m))
+if (abs(t) < cut) return
+nb=nb+1
+tb(nb)=t
+eb(nb)=dble(s)*qe(n)-dble(sp)*qe(m)
+end subroutine
+end subroutine
+
 !======================================================================
 ! task 13: eps_int from the random points
 !======================================================================
@@ -476,7 +699,7 @@ subroutine task_epsint_random
 integer ncol,iq,iq0,iqa,iqb,nqb,i1,i2,i3,isym,n,j
 integer, allocatable :: qiq(:,:,:),qsym(:,:,:),mq(:),ikrot(:,:)
 real(8) v(3),bytes,dfcut,t1
-complex(8), allocatable :: z(:,:,:),z0(:,:)
+complex(8), allocatable :: z(:,:,:),z0(:,:),zh(:,:)
 logical, allocatable :: act(:,:),act0(:)
 logical lq0
 integer(8) npair,npair0
@@ -531,6 +754,7 @@ call epsint_alloc()
 npair=0
 npair0=0
 lq0=.false.
+if (q0mode == 1) call set_q0vertex
 do iqa=1,nqpt,nqb
   iqb=min(nqpt,iqa+nqb-1)
   allocate(z(nw,ncol,iqa:iqb),act(ncol,iqa:iqb))
@@ -542,9 +766,15 @@ do iqa=1,nqpt,nqb
   else
     allocate(z0(1,1),act0(1))
   end if
+  if (lq0) then
+    allocate(zh(nw,ncol))
+  else
+    allocate(zh(1,1))
+  end if
   z0(:,:)=0.d0
+  zh(:,:)=0.d0
   act0(:)=.false.
-  call accumulate(iqa,iqb,lq0,iq0,qiq,qsym,ikrot,dfcut,z,act,z0,act0,npair,npair0)
+  call accumulate(iqa,iqb,lq0,iq0,qiq,qsym,ikrot,dfcut,z,act,z0,zh,act0,npair,npair0)
   do iq=iqa,iqb
     t1=omega*dble(nkptnr)/dble(mq(iq))
     do j=1,ncol
@@ -554,48 +784,96 @@ do iqa=1,nqpt,nqb
       do j=1,ncol
         if (act0(j)) z0(:,j)=t1*z0(:,j)
       end do
+      do j=1,ncol
+        if (act0(j)) zh(:,j)=t1*zh(:,j)
+      end do
     end if
     call epsint_q(iq,z(:,:,iq),act(:,iq))
   end do
   deallocate(z,act)
-  if (lq0) call epsint_q0(z0,act0,eta_rand)
-  deallocate(z0,act0)
+  if (lq0) call epsint_q0(z0,act0,eta_rand,zh)
+  deallocate(z0,zh,act0)
 end do
 write(*,'("  ",I0," random points, ",I0," contributing pairs (",I0," in the q = 0 head),", &
  &" eta_rand =",G12.5," Ha")') nrand,npair,npair0,eta_rand
-call epsint_done('eps_int computed (random points)')
+if (lbcs) then
+  call epsint_done('eps_int computed (random points, superconducting state)')
+else
+  call epsint_done('eps_int computed (random points)')
+end if
+end subroutine
+
+!----------------------------------------------------------------------
+! q = 0 vertex choice (rand_q0vertex): auto = velocity-corrected unless a window band
+! has grid energies on both sides of E_F (metal: e_v of two bands crossing E_F is
+! spread through zero by v.(k_n - k_m) and the 1/e_v^2 head diverges)
+!----------------------------------------------------------------------
+subroutine set_q0vertex
+integer ist
+logical metal
+real(8), parameter :: etol=1.d-4
+metal=.false.
+do ist=1,nstates
+  if ((minval(elkeig(ist,:)) < elkfermi-etol).and.(maxval(elkeig(ist,:)) > elkfermi+etol)) &
+   metal=.true.
+end do
+select case(rand_q0vertex)
+case(0)
+  lvel=.false.
+case(1)
+  lvel=.true.
+case default
+  lvel=.not.metal
+end select
+if (lvel) then
+  write(*,'("  q = 0 vertex: velocity-corrected vertical energy e_n - e_m - v.(k_n - k_m)")')
+else
+  write(*,'("  q = 0 vertex: grid vertical energy e_ij of the grid point")')
+end if
+if (metal.and.lvel) call warning('epsint_random','rand_q0vertex 1 with window bands &
+ &crossing E_F: the q = 0 head can diverge (use 0)')
 end subroutine
 
 !----------------------------------------------------------------------
 ! sum over the pairs (n,m) whose q-point lies in [iqa,iqb]. OpenMP: every thread
 ! scans all pairs and accumulates only the columns it owns (no atomics).
 !----------------------------------------------------------------------
-subroutine accumulate(iqa,iqb,lq0,iq0,qiq,qsym,ikrot,dfcut,z,act,z0,act0,npair,npair0)
+subroutine accumulate(iqa,iqb,lq0,iq0,qiq,qsym,ikrot,dfcut,z,act,z0,zh,act0,npair,npair0)
 integer, intent(in) :: iqa,iqb,iq0
 logical, intent(in) :: lq0
 integer, intent(in) :: qiq(0:,0:,0:),qsym(0:,0:,0:),ikrot(:,:)
 real(8), intent(in) :: dfcut
 complex(8), intent(inout) :: z(nw,nstates*nstates*nkptnr,iqa:iqb)
 logical, intent(inout) :: act(nstates*nstates*nkptnr,iqa:iqb)
-complex(8), intent(inout) :: z0(:,:)
+complex(8), intent(inout) :: z0(:,:),zh(:,:)
 logical, intent(inout) :: act0(:)
 integer(8), intent(inout) :: npair,npair0
-integer ithr,nthr,n,m,i1,i2,i3,iq,ik,ic,iw
+integer ithr,nthr,n,m,i1,i2,i3,iq,ik,ic,iw,nb,ib
 integer(8) np,np0
-real(8) df,t,e,q(3)
+real(8) df,ww,e,q(3),tb(3),eb(3),dk(3),dr(3),vv(3)
+integer isym
 complex(8) zk
 np=0
 np0=0
 !$omp parallel default(shared) &
-!$omp private(ithr,nthr,n,m,df,q,i1,i2,i3,iq,ik,ic,t,e,iw,zk) reduction(+:np,np0)
+!$omp private(ithr,nthr,n,m,df,q,i1,i2,i3,iq,ik,ic,ww,e,iw,zk,nb,ib,tb,eb,dk,dr,vv,isym) &
+!$omp reduction(+:np,np0)
 ithr=0
 nthr=1
 !$ ithr=omp_get_thread_num()
 !$ nthr=omp_get_num_threads()
 do n=1,nrand
   do m=1,nrand
-    df=frand(n)-frand(m)
-    if (abs(df) < dfcut) cycle
+    if (lbcs) then
+      call bcs_pair(n,m,dfcut,nb,tb,eb)
+      if (nb == 0) cycle
+    else
+      df=frand(n)-frand(m)
+      if (abs(df) < dfcut) cycle
+      nb=1
+      tb(1)=df
+      eb(1)=erand(n)-erand(m)
+    end if
     q(:)=krand(:,m)-krand(:,n)
     i1=modulo(nint(q(1)*ngridk(1)),ngridk(1))
     i2=modulo(nint(q(2)*ngridk(2)),ngridk(2))
@@ -611,21 +889,40 @@ do n=1,nrand
     end if
     ic=srand(n)+nstates*(srand(m)-1)+nstates*nstates*(ik-1)
     if (mod(ic+7919*iq,nthr) /= ithr) cycle
-    t=wrand(n)*wrand(m)*df
-    e=erand(n)-erand(m)
-    do iw=1,nw
-      z(iw,ic,iq)=z(iw,ic,iq)+t/cmplx(w(iw)+e,eta_rand,8)
+    ww=wrand(n)*wrand(m)
+    do ib=1,nb
+      do iw=1,nw
+        z(iw,ic,iq)=z(iw,ic,iq)+ww*tb(ib)/cmplx(w(iw)+eb(ib),eta_rand,8)
+      end do
     end do
     act(ic,iq)=.true.
     np=np+1
-! q = 0 head and wings: pairs of different states only (same state: Drude term)
-    if (lq0.and.(iq == iq0).and.(srand(n) /= srand(m)).and.(abs(e) > 1.d-8)) then
-      do iw=1,nw
-        zk=t/cmplx(w(iw)+e,eta_rand,8)
-        z0(iw,ic)=z0(iw,ic)+zk/e
-      end do
-      act0(ic)=.true.
-      np0=np0+1
+! q = 0 head and wings: vertex q.p_ij/e_v, e_v the vertical energy (k.p, grid band
+! velocities at ik); pairs of different, non-degenerate states only (the rest: Drude)
+    if (lq0.and.(iq == iq0).and.(srand(n) /= srand(m))) then
+! k_n - k_m (lattice coordinates, in the q = 0 cell), rotated by the pair's symmetry
+      dk(:)=-(q(:)-dble(nint(q(:)*ngridk(:)))/dble(ngridk(:)))
+      isym=qsym(i1,i2,i3)
+      dr(:)=symlatspa(1,:,isym)*dk(1)+symlatspa(2,:,isym)*dk(2)+symlatspa(3,:,isym)*dk(3)
+      dr(:)=matmul(bvec,dr)
+      vv(:)=0.5d0*(dble(pq0(:,srand(n),srand(n),ik))+dble(pq0(:,srand(m),srand(m),ik)))
+      if (lvel) then
+        e=erand(n)-erand(m)-dot_product(vv,dr)
+      else
+        e=elkeig(srand(n),ik)-elkeig(srand(m),ik)
+      end if
+      if (abs(e) >= drude_degtol) then
+        do iw=1,nw
+          zk=0.d0
+          do ib=1,nb
+            zk=zk+ww*tb(ib)/cmplx(w(iw)+eb(ib),eta_rand,8)
+          end do
+          z0(iw,ic)=z0(iw,ic)+zk/e
+          zh(iw,ic)=zh(iw,ic)-zk/(e*e)
+        end do
+        act0(ic)=.true.
+        np0=np0+1
+      end if
     end if
   end do
 end do
