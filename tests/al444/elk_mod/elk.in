@@ -1,0 +1,71 @@
+! [ELK 11.2.3 port] fcc Al (metal), ELK_mod run for BCSDiel: tests the q = 0 head/wings
+! (PMATQ0, EPSQ0_exp) and the Drude term against ELK tasks 320 and 121
+! 0: ground state, 120: momentum matrix elements,
+! 181: VZZ (pairs inside window) + eps_ext (pairs outside window)
+tasks
+  0
+  120
+  181
+
+! window: states 4..9 (2p semicore = 1..3; bands crossing E_F inside, checked by BCSDiel)
+nstminrf
+  4
+
+nstmaxrf
+  9
+
+write_vzz
+  .true.
+
+write_eps
+  .true.
+
+! ---- common settings (identical in all runs) ----
+wrtvars
+  .true.
+
+xctype
+  3
+
+! fcc, a = 7.65 bohr
+avec
+  0.0  3.825  3.825
+  3.825  0.0  3.825
+  3.825  3.825  0.0
+
+sppath
+  '@SPPATH@'
+
+atoms
+  1                                 : nspecies
+  'Al.in'                           : spfname
+  1                                 : natoms; atposl below
+  0.0  0.0  0.0
+
+ngridk
+  4  4  4
+
+ngridq
+  4  4  4
+
+vkloff
+  0.0  0.0  0.0
+
+nempty
+  8
+
+! 9 G-vectors: Gamma + 8 x (111), |G111| = 1.42 bohr^-1
+gmaxrf
+  1.5
+
+! Gaussian smearing 0.02 Ha: also the response broadening eta and, in task 121,
+! the Drude damping and Fermi-surface width
+stype
+  0
+
+swidth
+  0.02
+
+wplot
+  200  100  1
+  0.0  1.0

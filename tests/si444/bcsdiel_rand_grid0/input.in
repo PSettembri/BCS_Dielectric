@@ -1,0 +1,26 @@
+! BCSDiel Part 1 (bcsdiel_rand_grid0)
+! 0 read+init, 1 read VZZ, 2 eps00(q=0), 3 eps00(q), 4 eps_GG (no LFE), 7 eps_GG' internal,
+! 10 combine with ELK eps_ext + LFE + histogram
+tasks
+0
+1
+12
+13
+2
+3
+4
+7
+10
+
+combination
+.true.
+
+q0mode
+0
+
+rand_eunit
+ha
+
+rand_eref
+abs
+

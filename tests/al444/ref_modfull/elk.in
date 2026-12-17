@@ -1,0 +1,66 @@
+! [ELK 11.2.3 port] fcc Al, ELK_mod task 181 with an EMPTY window: full eps (incl. EPSQ0_exp.OUT); ground state from ../elk_mod
+
+tasks
+  181
+
+nstminrf
+  14
+
+nstmaxrf
+  13
+
+write_vzz
+  .false.
+
+write_eps
+  .true.
+
+! ---- common settings (identical in all runs) ----
+wrtvars
+  .true.
+
+xctype
+  3
+
+! fcc, a = 7.65 bohr
+avec
+  0.0  3.825  3.825
+  3.825  0.0  3.825
+  3.825  3.825  0.0
+
+sppath
+  '@SPPATH@'
+
+atoms
+  1                                 : nspecies
+  'Al.in'                           : spfname
+  1                                 : natoms; atposl below
+  0.0  0.0  0.0
+
+ngridk
+  4  4  4
+
+ngridq
+  4  4  4
+
+vkloff
+  0.0  0.0  0.0
+
+nempty
+  8
+
+! 9 G-vectors: Gamma + 8 x (111), |G111| = 1.42 bohr^-1
+gmaxrf
+  1.5
+
+! Gaussian smearing 0.02 Ha: also the response broadening eta and, in task 121,
+! the Drude damping and Fermi-surface width
+stype
+  0
+
+swidth
+  0.02
+
+wplot
+  200  100  1
+  0.0  1.0

@@ -1,0 +1,63 @@
+! [ELK 11.2.3 port] Si, ORIGINAL ELK on the ground state of elk_mod (files copied from ../elk_mod)
+! 0: ground state, 120: momentum matrix elements,
+! 180: static RPA eps^-1 (all q, G, G'), 320: RPA eps_M(q=0,w) with LFE
+tasks
+  180
+  320
+
+! RPA kernel for task 320
+fxctype
+  0
+
+! ---- common settings (identical in both runs) ----
+! VARIABLES.OUT is required by BCSDiel
+wrtvars
+  .true.
+
+xctype
+  3
+
+avec
+  5.13  5.13  0.00
+  5.13  0.00  5.13
+  0.00  5.13  5.13
+
+sppath
+  '@SPPATH@'
+
+atoms
+  1                                 : nspecies
+  'Si.in'                           : spfname
+  2                                 : natoms; atposl below
+  0.0  0.0  0.0
+  0.25 0.25 0.25
+
+! BCSDiel requires ngridq = ngridk and vkloff = 0
+ngridk
+  4  4  4
+
+ngridq
+  4  4  4
+
+vkloff
+  0.0  0.0  0.0
+
+nempty
+  8
+
+! 9 G-vectors: Gamma + 8 x (111)
+gmaxrf
+  1.1
+
+! Gaussian smearing: clean 2/0 occupancies across the gap.
+! NB: in ELK swidth is ALSO the response broadening eta (wrf = w + i*swidth)
+stype
+  0
+
+swidth
+  0.001
+
+! nwplot ngrkf nswplot / w1 w2 (Ha):  w_i = w1 + (i-1)*(w2-w1)/nwplot
+wplot
+  200  100  1
+  0.0  1.0

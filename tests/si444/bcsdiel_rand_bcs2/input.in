@@ -1,0 +1,44 @@
+! BCSDiel Part 1 (bcsdiel_rand_bcs2)
+! 0 read+init, 1 read VZZ, 2 eps00(q=0), 3 eps00(q), 4 eps_GG (no LFE), 7 eps_GG' internal,
+! 10 combine with ELK eps_ext + LFE + histogram
+tasks
+0
+1
+12
+13
+2
+3
+4
+7
+10
+
+combination
+.true.
+
+q0mode
+1
+
+q0dir
+1.0 2.0 3.0
+
+rand_eunit
+ry
+
+rand_eref
+ef
+
+rand_band_offset
+2
+
+eta_rand
+0.003
+
+rand_gap_file
+gap_of_k.dat
+
+bcs_temp
+3000.0
+
+bcs_coherence
+2
+

@@ -33,3 +33,5 @@
 
 # BCSDiel executable
 src/BCSdiel
+tests/work/
+__pycache__/
