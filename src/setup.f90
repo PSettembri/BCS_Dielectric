@@ -42,6 +42,9 @@ rand_file='kp_random.dat'
 rand_eunit='ha'
 rand_eref='ef'
 rand_band_offset=0
+rand_echeck_win=0.05d0
+rand_echeck_tol=0.02d0
+rand_split(:)=1
 eta_rand=-1.d0
 rand_mem=16.d0
 rand_npts=2000
@@ -118,6 +121,12 @@ do
     rand_eref=str(1:len(rand_eref))
   case('rand_band_offset')
     read(u,*,err=20) rand_band_offset
+  case('rand_echeck_win')
+    read(u,*,err=20) rand_echeck_win
+  case('rand_echeck_tol')
+    read(u,*,err=20) rand_echeck_tol
+  case('rand_split')
+    read(u,*,err=20) rand_split(:)
   case('eta_rand')
     read(u,*,err=20) eta_rand
   case('rand_mem')
@@ -201,6 +210,8 @@ if ((rand_skin <= 0.d0).or.(rand_width < 0.d0)) call errstop('init', &
 if (rand_npts < 1) call errstop('init','rand_npts must be >= 1')
 if ((trim(rand_eref) /= 'ef').and.(trim(rand_eref) /= 'abs')) call errstop('init', &
  'rand_eref must be ef or abs')
+if ((rand_split(1) < 1).or.(rand_split(2) < 1).or.(rand_split(2) > rand_split(1))) &
+ call errstop('init','rand_split m j needs 1 <= j <= m')
 if ((rand_q0vertex < -1).or.(rand_q0vertex > 1)) call errstop('init', &
  'rand_q0vertex must be -1 (auto), 0 (grid e_ij) or 1 (velocity-corrected)')
 if (len_trim(rand_gap_file) > 0) then

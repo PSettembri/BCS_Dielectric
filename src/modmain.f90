@@ -70,6 +70,13 @@ character(256) rand_file
 character(8) rand_eunit,rand_eref
 ! ELK state index = band of rand_file + rand_band_offset
 integer rand_band_offset
+! task 12 check of the input energies against the Fourier-interpolated ELK bands
+! (the grid, or eig_dir): points with |e - E_F| < rand_echeck_win (Ha; <= 0: all);
+! warning if the median |difference| of a state exceeds rand_echeck_tol (Ha; < 0: no check)
+real(8) rand_echeck_win,rand_echeck_tol
+! use only the points i of rand_file (and rand_gap_file) with mod(i-1,m) = j-1,
+! rand_split = m j: independent subsets for an error estimate (default 1 1: all)
+integer rand_split(2)
 ! broadening of the random part (Ha; default: eta)
 real(8) eta_rand
 ! memory for the pair weights Z of a block of q-points (GB)

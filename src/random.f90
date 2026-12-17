@@ -97,7 +97,7 @@ contains
 ! task 12: read rand_file
 !======================================================================
 subroutine task_read_random
-integer u,ug,ios,n,i,j,ib,ist,nskip
+integer u,ug,ios,n,i,j,ib,ist,nskip,nsplit
 real(8) v(3),e,wt,fac,eg,dg
 real(8), allocatable :: k0(:,:),e0(:),w0(:),d0(:)
 integer, allocatable :: s0(:)
@@ -127,6 +127,7 @@ end if
 fac=1.d0
 if (trim(rand_eunit) == 'ry') fac=0.5d0
 nskip=0
+nsplit=0
 j=0
 do i=1,n
   read(u,*,iostat=ios) v,e,wt,ib
@@ -146,6 +147,11 @@ do i=1,n
        trim(rand_gap_file),i,eg,trim(rand_file),e
       call errstop('read_random',trim(msg))
     end if
+  end if
+! subset of the points (rand_split)
+  if (mod(i-1,rand_split(1)) /= rand_split(2)-1) then
+    nsplit=nsplit+1
+    cycle
   end if
 ! window state index
   ist=ib+rand_band_offset-nstminrf+1
@@ -168,6 +174,9 @@ write(*,'("  ",A,": ",I0," points read, ",I0," in the window, ",I0," outside ski
  trim(rand_file),n,j,nskip
 write(*,'("  energy unit ",A,", reference ",A,", ELK state = band + ",I0)') &
  trim(rand_eunit),trim(rand_eref),rand_band_offset
+if (rand_split(1) > 1) write(*,'("  rand_split ",I0," ",I0,": subset of ",I0, &
+ &" points (",I0," of the other subsets not used)")') rand_split(:),n-nsplit,nsplit
+if (rand_echeck_tol >= 0.d0) call echeck(j,k0,e0,s0)
 if (lgap) then
   call set_points(j,k0,e0,w0,s0,d0)
 else
@@ -213,7 +222,8 @@ do ist=1,nstates
      ist+nstminrf-1
     call errstop('read_random',trim(msg))
   end if
-  if (abs(wsum(ist)-1.d0) > 1.d-4) then
+! (a subset of rand_split is renormalised by construction: no warning)
+  if ((abs(wsum(ist)-1.d0) > 1.d-4).and.(rand_split(1) == 1)) then
     write(msg,'("weights of ELK state ",I0," sum to ",G14.7,": renormalised to 1")') &
      ist+nstminrf-1,wsum(ist)
     call warning('read_random',trim(msg))
@@ -255,18 +265,7 @@ real(8), allocatable :: k0(:,:),e0(:),w0(:)
 integer, allocatable :: s0(:),iseed(:)
 character(256) msg
 call check_grids()
-! eigenvalues on the interpolation grid, relative to E_F, before the scissor
-if (len_trim(eig_dir) == 0) then
-  ng(:)=ngridk(:)
-  allocate(eg(nstates,0:ng(1)-1,0:ng(2)-1,0:ng(3)-1))
-  do i=1,nkptnr
-    eg(:,ivk(1,i),ivk(2,i),ivk(3,i))=elkeig0(:,i)-elkfermi
-  end do
-  write(*,'("  eigenvalues for the interpolation: ELK grid ",I0,"x",I0,"x",I0)') ng
-else
-  call read_eig_grid(eig_dir,ng,eg)
-end if
-call fourier_setup(ng,eg)
+call interp_setup(ng,eg)
 if (any(rand_checkgrid(:) > 0)) call write_interp_grid(rand_checkgrid)
 ! Saxon-Woods width: at least twice the gap of the window (as the former code)
 vbm=-huge(1.d0)
@@ -352,6 +351,120 @@ end function
 !----------------------------------------------------------------------
 ! Fourier coefficients of the window bands on the grid ng (see task_sample)
 !----------------------------------------------------------------------
+subroutine interp_setup(ng,eg)
+integer, intent(out) :: ng(3)
+real(8), allocatable, intent(out) :: eg(:,:,:,:)
+integer i
+! eigenvalues on the interpolation grid, relative to E_F, before the scissor
+if (len_trim(eig_dir) == 0) then
+  ng(:)=ngridk(:)
+  allocate(eg(nstates,0:ng(1)-1,0:ng(2)-1,0:ng(3)-1))
+  do i=1,nkptnr
+    eg(:,ivk(1,i),ivk(2,i),ivk(3,i))=elkeig0(:,i)-elkfermi
+  end do
+  write(*,'("  eigenvalues for the interpolation: ELK grid ",I0,"x",I0,"x",I0)') ng
+else
+  call read_eig_grid(eig_dir,ng,eg)
+end if
+call fourier_setup(ng,eg)
+end subroutine
+
+!----------------------------------------------------------------------
+! task 12: input energies vs the Fourier-interpolated ELK bands at the same k.
+! Catches a wrong k basis (lattice), band offset or energy reference/unit: per state,
+! points with |e - E_F| < rand_echeck_win, statistics of e_input - e_ELK(k) for the
+! state itself and for its neighbours (offset +-1). Different codes and the
+! interpolation itself give differences of a few mHa; a wrong basis or offset gives
+! differences of the order of the band width.
+!----------------------------------------------------------------------
+subroutine echeck(n,k0,e0,s0)
+integer, intent(in) :: n
+real(8), intent(in) :: k0(3,n),e0(n)
+integer, intent(in) :: s0(n)
+integer ng(3),ist,jst,id,i,m,nbad,nbetter(-1:1)
+real(8) med(-1:1),mean,rms,sxy,sxx,x,slope
+real(8), allocatable :: eg(:,:,:,:),d(:)
+integer, allocatable :: idx(:)
+character(256) msg
+write(*,'("  check of the input energies against the interpolated ELK bands (|e - E_F| <", &
+ &F9.5," Ha):")') rand_echeck_win
+call interp_setup(ng,eg)
+deallocate(eg)
+allocate(idx(n),d(n))
+write(*,'("    state  points   mean(Ha)    rms(Ha)  median|d|(Ha)   median|d| offset -1 / +1")')
+nbad=0
+nbetter(:)=0
+! scale of the input energies: least-squares slope of e_input - E_F on e_ELK - E_F
+! over all points (the window is too narrow: there the interpolation error is
+! comparable to the energies)
+sxy=0.d0
+sxx=0.d0
+!$omp parallel do schedule(static) private(x) reduction(+:sxy,sxx)
+do i=1,n
+  x=interp_e(k0(:,i),s0(i))
+  sxy=sxy+x*(e0(i)-elkfermi)
+  sxx=sxx+x*x
+end do
+!$omp end parallel do
+do ist=1,nstates
+  m=0
+  do i=1,n
+    if (s0(i) /= ist) cycle
+    if ((rand_echeck_win > 0.d0).and.(abs(e0(i)-elkfermi) >= rand_echeck_win)) cycle
+    m=m+1
+    idx(m)=i
+  end do
+  if (m == 0) then
+    write(*,'(I9,"       0   (no points within the window)")') ist+nstminrf-1
+    cycle
+  end if
+  med(:)=-1.d0
+  do id=-1,1
+    jst=ist+id
+    if ((jst < 1).or.(jst > nstates)) cycle
+!$omp parallel do schedule(static)
+    do i=1,m
+      d(i)=e0(idx(i))-elkfermi-interp_e(k0(:,idx(i)),jst)
+    end do
+!$omp end parallel do
+    if (id == 0) then
+      mean=sum(d(1:m))/dble(m)
+      rms=sqrt(sum(d(1:m)**2)/dble(m))
+    end if
+    d(1:m)=abs(d(1:m))
+    call sort_real(d(1:m))
+    med(id)=d((m+1)/2)
+  end do
+  write(*,'(I9,I8,3ES12.3,5X,2ES11.3)') ist+nstminrf-1,m,mean,rms,med(0),med(-1),med(1)
+  if (med(0) > rand_echeck_tol) nbad=nbad+1
+  do id=-1,1,2
+    if ((med(0) > rand_echeck_tol).and.(med(id) >= 0.d0).and.(med(id) < 0.5d0*med(0))) &
+     nbetter(id)=nbetter(id)+1
+  end do
+end do
+if (sxx > 0.d0) then
+  slope=sxy/sxx
+  write(*,'("    slope of e_input - E_F against e_ELK - E_F (all states): ",F8.4)') slope
+  if (abs(slope-1.d0) > 0.2d0) then
+    write(msg,'("the input energies scale as ",F7.3," x the ELK ones: check rand_eunit (or the other warnings)")') slope
+    call warning('read_random',trim(msg))
+  end if
+end if
+if (nbad > 0) then
+  write(msg,'(I0," state(s) with median |e_input - e_ELK| > rand_echeck_tol =",ES9.2, &
+   &" Ha: check rand_band_offset, rand_eunit, rand_eref and that the k are in the basis", &
+   &" of the ELK avec")') nbad,rand_echeck_tol
+  call warning('read_random',trim(msg))
+end if
+do id=-1,1,2
+  if (nbetter(id) > 0) then
+    write(msg,'(I0," state(s) agree better with the ELK state ",SP,I0,SS, &
+     &": try rand_band_offset ",I0)') nbetter(id),id,rand_band_offset+id
+    call warning('read_random',trim(msg))
+  end if
+end do
+end subroutine
+
 subroutine fourier_setup(ng,eg)
 integer, intent(in) :: ng(3)
 real(8), intent(in) :: eg(nstates,0:ng(1)-1,0:ng(2)-1,0:ng(3)-1)
