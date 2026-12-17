@@ -459,6 +459,9 @@ Keyword & Default & Meaning \\
 \code{rand_eunit} & \code{ha} & energy unit of \code{rand_file}: \code{ha} or \code{ry} \\
 \code{rand_eref} & \code{ef} & energies relative to $E_F$ (\code{ef}) or absolute, same zero as ELK (\code{abs}) \\
 \code{rand_band_offset} & 0 & ELK state index $=$ band of \code{rand_file} $+$ offset; points outside the window are skipped \\
+\code{rand_echeck_win} & 0.05 & task 12 energy check: points with $|\epsilon-E_F|<$ this (Ha; $\le0$: all) \\
+\code{rand_echeck_tol} & 0.02 & task 12 energy check: warning above this median $|\epsilon_{\rm input}-\epsilon_{\rm ELK}(\kk)|$ (Ha; $<0$: no check) \\
+\code{rand_split} & 1 1 & $m$ $j$: only the points $i$ of \code{rand_file} (and \code{rand_gap_file}) with $(i-1)\bmod m=j-1$, for the error estimate \\
 \code{eta_rand} & $\eta$ & broadening of the random part (Ha) \\
 \code{rand_mem} & 16 & memory (GB) for the pair weights $z$ of a block of $\qq$-points; more blocks mean more passes over the pairs \\
 \code{rand_npts} & 2000 & task 11: accepted points per window state \\
@@ -644,7 +647,10 @@ state index).
   whose state (band $+$ \code{rand_band_offset}) is in the window; converts the energies
   (\code{rand_eunit}, \code{rand_eref}); occupancies with ELK's \code{stheta}; scissor; weights
   renormalised per state (warning if they did not sum to 1); error if a window state has no
-  points.
+  points. \code{rand_split} keeps one of $m$ interleaved subsets. Energy check (\code{echeck}): per state, the
+  input energies against the Fourier-interpolated ELK bands at the same $\kk$ (and at the neighbouring
+  states), plus the slope of $\epsilon_{\rm input}-E_F$ against $\epsilon_{\rm ELK}-E_F$ over all points;
+  warnings for a wrong band offset, energy unit or $\kk$ basis.
 \item[m\_random: task\_sample, fourier\_setup, interp\_e] Task 11. Eigenvalues of the window on the full grid
   (\code{elkeig0}, before the scissor, or \code{read_eig_grid} of \code{eig_dir}); coefficients $c_{\mathbf R}$
   by one discrete transform per axis; Wigner--Seitz $\mathbf R$ set (images $\mathbf R+N\mathbf L$,
@@ -1052,6 +1058,38 @@ The occupancies of the random points use $E_F$: BCSDiel now takes the 14-digit \
   (\code{rand_q0vertex 0}) the $10^3$-energy run degrades to rms 9.0, static 18.9; with the random
   $\epsilon_n-\epsilon_m$ it was rms 4.5, static 14.8, but that form diverges for metals.
 \end{itemize}
+
+\paragraph{Input check (task 12).}
+Task 12 compares the input energies with the ELK bands, Fourier-interpolated (as in task 11) from the grid or
+\code{eig_dir} at the same $\kk$, for the points within \code{rand_echeck_win} of $E_F$: per state the mean,
+rms and median of $\epsilon_{\rm input}-\epsilon_{\rm ELK}$, the median against the neighbouring states, and the
+slope of $\epsilon_{\rm input}-E_F$ against $\epsilon_{\rm ELK}-E_F$ over all points (the window is too narrow
+for it: there the interpolation error is comparable to the energies). Warnings: median above
+\code{rand_echeck_tol}; a neighbouring state that fits at least twice better (with the suggested
+\code{rand_band_offset}); slope outside $1\pm0.2$ (\code{rand_eunit}). Nb (SC-DFT data, 8$^3$ ELK grid):
+medians 2.7--9.5 mHa, slope 0.88, no warning. Deliberate errors: band offset $+1$, slope 0.26, medians up to
+0.10 Ha and ``try \code{rand_band_offset} 0''; unit Ha instead of Ry, slope 1.76; $k_1\to k_1+k_2$ (a
+non-symmetry basis change), slope 0.67 and two states above the tolerance. Grid points with grid energies agree
+to $10^{-17}$.
+
+\paragraph{Statistical error.}
+The estimate of Eq.~(\ref{eq:chi0mc}) is a U-statistic over the $N^2$ pairs of $N$ points: its variance
+scales as $1/N$. Runs on $m$ interleaved subsets (\code{rand_split m j}, $j=1\dots m$, each with $N/m$ points)
+give $\sigma_{\rm full}\approx{\rm std}_j/\sqrt m$; \code{tools/mc_error.py} prints it per file and frequency
+range and writes the error bars. Nb case I, $m=2$: Im$\,\varepsilon_{00}$ about 4\% at $\qq\neq0$ and
+5--9\% at $\qq\to0$, static Re$\,\varepsilon$ 0.7\% ($\qq\neq0$, median over $\qq$) and 4\% ($\qq\to0$), loss
+histogram 2.5--5\%. Differences between runs on the same points (normal against superconducting) are much
+more accurate: their errors are correlated.
+
+\paragraph{Regression tests.}
+\code{tests/run_tests.sh} (README there) runs ELK on Si and Al 4$\times$4$\times$4 (ground state, task 181, the
+reference runs with an empty window and stock tasks 180/320/121), then BCSDiel and the validators, in about 30~s:
+Part 1 against ELK (14/14), $\qq=0$ head, wings and Drude (Si 9/9, Al 29/29), grid points as random points
+($10^{-12}$, both \code{q0mode}), jittered points at $\qq\neq0$ ($10^{-14}$), the independent Python reference for
+the normal state and the BCS kernel of cases I and II ($10^{-15}$), $\Delta=0$ against the normal state ($10^{-9}$
+with Gaussian occupations on Si; bit for bit on Nb with Fermi--Dirac occupations), \code{rand_split}
+(identical), the band interpolation at the grid points and the task 12 energy check. ELK outputs are written to
+\code{tests/work} and are not versioned.
 
 \paragraph{Superconducting state (BCS kernel), Nb.}
 \code{tests/Nb_elk11} (README there): ELK 8$\times$8$\times$8, PBE, the SC-DFT lattice, window states 5--9,
